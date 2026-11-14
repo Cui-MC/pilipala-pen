@@ -1,5 +1,5 @@
 <template>
-  <div :class="mode === 'play' ? 'page page-live' : 'page'" :style="pageInsets">
+  <div :class="[mode === 'play' ? 'page page-live' : 'page', theme === 'light' ? 'theme-light' : 'theme-dark']" :style="pageInsets">
     <!-- 左侧栏：浏览态=选项栏，播放态=播放控制，图文态=详情返回 -->
     <div class="bar">
       <text class="brand">{{ netMode === 'guest' ? '劈里啪啦 · 访客' : netMode === 'offline' ? '劈里啪啦 · 离线' : '劈里啪啦' }}</text>
@@ -10,6 +10,10 @@
           :class="tab === t.id ? 'tab tab-on' : 'tab'"
           @click="selectTab(t.id)"
         >
+          <image v-if="t.id==='rcmd'" class="tab-icon" :width="18" :height="18" resize="contain" :style="{width:'18px',height:'18px'}" src="https://cdn.jsdelivr.net/gh/Cui-MC/pilipala-pen@main/docs/assets/icons/home.png"></image>
+          <image v-else-if="t.id==='hot'" class="tab-icon" :width="18" :height="18" resize="contain" :style="{width:'18px',height:'18px'}" src="https://cdn.jsdelivr.net/gh/Cui-MC/pilipala-pen@main/docs/assets/icons/ranking.png"></image>
+          <image v-else-if="t.id==='search'" class="tab-icon" :width="18" :height="18" resize="contain" :style="{width:'18px',height:'18px'}" src="https://cdn.jsdelivr.net/gh/Cui-MC/pilipala-pen@main/docs/assets/icons/class.png"></image>
+          <image v-else class="tab-icon" :width="18" :height="18" resize="contain" :style="{width:'18px',height:'18px'}" src="https://cdn.jsdelivr.net/gh/Cui-MC/pilipala-pen@main/docs/assets/icons/relation.png"></image>
           <text :class="tab === t.id ? 'tab-text tab-text-on' : 'tab-text'">{{ t.label }}</text>
         </div>
         <text class="bar-status">{{ statusText }}</text>
@@ -143,10 +147,13 @@
         <div class="mine-row" @click="openFavorites"><text class="mine-label">我的收藏夹</text><text class="mine-value">{{ netMode==='offline'?'已缓存列表':'账号收藏' }} ›</text></div>
         <div class="more-row"><div class="more-half" @click="openLibrary('history')"><text class="more-text">播放历史 ›</text></div><div class="more-half" @click="openLibrary('later')"><text class="more-text">稍后再看 ›</text></div></div>
         <div class="mine-row" @click="openAccounts"><text class="mine-label">账号管理</text><text class="mine-value">{{ profile ? profile.uname : '未登录' }} ›</text></div>
+        <div class="mine-row" @click="openDynamic"><text class="mine-label">动态</text><text class="mine-value">{{ dynamicItems.length ? dynamicItems.length + ' 条' : '关注的人' }} ›</text></div>
         <div class="mine-row" @click="openDownloads"><text class="mine-label">离线下载 / 缓存管理</text><text class="mine-value">{{ offlineItems.length }} 个视频 ›</text></div>
         <text v-if="cloudNote" class="mine-notice">{{ cloudNote }}</text>
 
         <div class="mine-head">
+          <image v-if="avatarSrc" class="avatar" :src="avatarSrc" :width="40" :height="40"></image>
+          <div v-else class="avatar avatar-fallback"><text class="avatar-text">{{ avatarLetter }}</text></div>
           <div class="mine-idcol">
             <text class="mine-name">{{ profile ? profile.uname : (buvidShort || '未登录 · 点击扫码登录') }}</text>
             <text class="mine-id">
@@ -179,6 +186,8 @@
           <text class="mine-value">{{ live.resolvedAddr || '空' }}</text>
         </div>
         <text v-if="liveNote" class="mine-notice">{{ liveNote }}</text>
+        <div class="mine-row" @click="toggleTheme"><text class="mine-label">外观</text><text class="mine-value">{{ theme==='light' ? '浅色' : '深色' }} · 点击切换 ›</text></div>
+        <div class="mine-row" @click="checkUpdate"><text class="mine-label">检查更新</text><text class="mine-value">v{{ appVersion }}{{ updateNote ? ' · ' + updateNote : '' }}</text></div>
         <div class="mine-row">
           <text class="mine-label">劈里啪啦</text>
           <text class="mine-value">v1.0.0 · {{ profile ? '已登录' : '匿名' }}</text>
@@ -189,16 +198,16 @@
       <scroller v-else-if="mineView==='accounts'" class="list">
         <div class="mine-row" @click="mineView='info'"><text class="mine-label">‹ 返回我的</text><text class="mine-value">账号管理</text></div>
         <div class="mine-head">
+          <image v-if="avatarSrc" class="avatar" :src="avatarSrc" :width="40" :height="40"></image>
+          <div v-else class="avatar avatar-fallback"><text class="avatar-text">{{ avatarLetter }}</text></div>
           <div class="mine-idcol">
             <text class="mine-name">{{ profile ? profile.uname : '未登录' }}</text>
             <text class="mine-id">{{ profile ? ('Lv.' + profile.level + ' · mid ' + profile.mid + ' · ' + profileStatus) : '登录后可同步收藏、历史与稍后再看' }}</text>
           </div>
         </div>
-        <div class="mine-row" @click="onGoLogin"><text class="mine-label">扫码登录（词典笔 TV）</text><text class="mine-value">推荐</text></div>
-        <div class="mine-row" @click="onWebQrLogin"><text class="mine-label">网页扫码登录</text><text class="mine-value">实验</text></div>
-        <div class="mine-row" @click="onPasswordLogin"><text class="mine-label">账号密码登录</text><text class="mine-value">实验</text></div>
-        <div class="mine-row" @click="onSmsLogin"><text class="mine-label">短信验证码登录</text><text class="mine-value">实验</text></div>
-        <div class="mine-row" @click="onImportCookie"><text class="mine-label">导入 Cookie</text><text class="mine-value">SESSDATA / bili_jct</text></div>
+        <div class="mine-row" @click="mineView='login'"><text class="mine-label">添加账号</text><text class="mine-value">扫码 / 密码 / 短信 / Cookie ›</text></div>
+        <div class="mine-row" @click="openDynamic"><text class="mine-label">关注动态</text><text class="mine-value">{{ dynamicItems.length ? dynamicItems.length + ' 条' : '查看 ›' }}</text></div>
+        <div class="mine-row" @click="toggleTheme"><text class="mine-label">外观</text><text class="mine-value">{{ theme==='light' ? '浅色' : '深色' }} · 点击切换 ›</text></div>
         <div class="mine-row" @click="onRefreshCookie"><text class="mine-label">检查 / 刷新登录态</text><text class="mine-value">{{ profileStatus || '点击检查' }}</text></div>
         <div class="mine-secrow"><text class="mine-sec">已保存账号（{{ accounts.length }}）</text></div>
         <div v-for="a in accounts" :key="'acc'+a.id">
@@ -214,6 +223,28 @@
         <text class="mine-notice" @click="cancelConfirmation">{{ confirmNote }}</text>
       </scroller>
 
+      <scroller v-else-if="mineView==='login'" class="list">
+        <div class="mine-row" @click="mineView='accounts'"><text class="mine-label">‹ 返回账号管理</text><text class="mine-value">添加账号</text></div>
+        <div class="mine-row" @click="onGoLogin"><text class="mine-label">扫码登录（词典笔 TV）</text><text class="mine-value">推荐</text></div>
+        <div class="mine-row" @click="onWebQrLogin"><text class="mine-label">网页扫码登录</text><text class="mine-value">实验</text></div>
+        <div class="mine-row" @click="onPasswordLogin"><text class="mine-label">账号密码登录</text><text class="mine-value">实验</text></div>
+        <div class="mine-row" @click="onSmsLogin"><text class="mine-label">短信验证码登录</text><text class="mine-value">实验</text></div>
+        <div class="mine-row" @click="onImportCookie"><text class="mine-label">导入 Cookie</text><text class="mine-value">SESSDATA / bili_jct</text></div>
+        <text class="mine-notice">{{ accountNote }}</text>
+      </scroller>
+      <scroller v-else-if="mineView==='dynamic'" class="list">
+        <div class="mine-row" @click="mineView='info'"><text class="mine-label">‹ 返回我的</text><text class="mine-value">关注动态</text></div>
+        <text v-if="dynamicNote" class="mine-notice">{{ dynamicNote }}</text>
+        <div v-for="d in dynamicItems" :key="d.id" class="dyn-row">
+          <div class="dyn-head"><text class="dyn-name">{{ d.name }}</text><text class="dyn-time">{{ d.time }}</text></div>
+          <text v-if="d.text" class="dyn-text">{{ d.text }}</text>
+          <div v-if="d.bvid" class="vrow dyn-video" @click="playDynamic(d)">
+            <image class="thumb" :src="d.cover" :width="96" :height="54"></image>
+            <div class="vinfo"><text class="vtitle">{{ d.title }}</text><text class="vmeta">{{ d.duration }}</text></div>
+          </div>
+        </div>
+        <div class="more-row" @click="loadMoreDynamic"><text class="more-text">{{ dynamicLoading ? '加载中…' : dynamicMore ? '加载更多' : '没有更多了' }}</text></div>
+      </scroller>
       <scroller v-else-if="mineView==='favorites'" class="list">
         <div class="mine-row" @click="backFavorites"><text class="mine-label">{{ extraFolder?'‹ 收藏夹列表':'‹ 返回我的' }}</text><text class="mine-value">{{ extraFolder?extraFolder.title:'我的收藏夹' }}</text></div>
         <text class="reply-status">{{ extraNote }}</text>
@@ -420,9 +451,9 @@
         <text v-if="introSummary && introHasMore && !introExpanded" class="info-intro-more">展开简介</text>
         <!-- 点赞 / 投币 / 收藏 三个独立操作 -->
         <div v-if="!play.session.live" class="social-row">
-          <div :class="likeDone[socialKey] ? 'social-btn social-btn-done' : 'social-btn'" @click="onLikeVideo"><text class="social-btn-text">点赞</text></div>
-          <div :class="coinDone[socialKey] ? 'social-btn social-btn-done' : 'social-btn'" @click="onCoinVideo"><text class="social-btn-text">投币</text></div>
-          <div class="social-btn" @click="onFavoriteVideo"><text class="social-btn-text">收藏</text></div>
+          <div :class="likeDone[socialKey] ? 'social-btn social-btn-done' : 'social-btn'" @click="onLikeVideo"><image class="social-icon" :width="14" :height="14" resize="contain" :style="{width:'14px',height:'14px'}" src="https://cdn.jsdelivr.net/gh/Cui-MC/pilipala-pen@main/docs/assets/icons/like.png"></image><text class="social-btn-text">点赞</text></div>
+          <div :class="coinDone[socialKey] ? 'social-btn social-btn-done' : 'social-btn'" @click="onCoinVideo"><image class="social-icon" :width="14" :height="14" resize="contain" :style="{width:'14px',height:'14px'}" src="https://cdn.jsdelivr.net/gh/Cui-MC/pilipala-pen@main/docs/assets/icons/coin.png"></image><text class="social-btn-text">投币</text></div>
+          <div class="social-btn" @click="onFavoriteVideo"><image class="social-icon" :width="14" :height="14" resize="contain" :style="{width:'14px',height:'14px'}" src="https://cdn.jsdelivr.net/gh/Cui-MC/pilipala-pen@main/docs/assets/icons/collect.png"></image><text class="social-btn-text">收藏</text></div>
         </div>
         <text v-if="socialNote" class="info-social-note">{{ socialNote }}</text>
         <!-- 评论区入口（直播无评论区，显示播放态） -->
@@ -521,6 +552,8 @@ import { resolveVideoUrl } from '../../services/play_session.js';
 import { favoriteFolders, favoriteVideos, relatedVideos, recentSearches, rememberSearch, clearSearches } from '../../services/library_extra.js';
 import { tripleVideo, likeVideo, coinVideo } from '../../services/bili/social.js';
 import { fetchVideoTags, fetchVideoOnline } from '../../services/bili/video.js';
+import { APP_VERSION, fetchLatestRelease, isNewer } from '../../services/update.js';
+import { fetchDynamicFeed } from '../../services/bili/dynamic.js';
 import { API, APP_UA } from '../../services/bili/piliplus_api.js';
 import { loadHistory, saveHistory, pushHistory, formatHistoryTime } from '../../services/history.js';
 import {
@@ -696,6 +729,7 @@ export default {
       profileStatus: '',
       qr: { state: 'idle', rows: [], size: 0, seconds: 180, message: '准备中…', key: '' },
       qrMode: 'tv',
+      updateInfo: null, updateNote: '', updateChecking: false, theme: 'dark', dynamicItems: [], dynamicOffset: '', dynamicMore: true, dynamicLoading: false, dynamicNote: '',
       // 评论（评论覆盖面板：scroller 滑动 + 行内子楼）
       replies: [],
       replyPage: 1,
@@ -750,6 +784,15 @@ export default {
     },
     infoUp() {
       return this.play.session ? this.play.session.up : '';
+    },
+    appVersion() { return APP_VERSION; },
+    avatarSrc() {
+      const f = (this.profile && this.profile.face) || (this.session && this.session.login && this.session.login.face) || '';
+      return String(f).replace(/^\/\//, 'http://').replace(/^https:/, 'http:');
+    },
+    avatarLetter() {
+      const n = (this.profile && this.profile.uname) || '';
+      return n ? n.slice(0, 1) : '我';
     },
     activeAccountId() {
       const lg = this.session && this.session.login;
@@ -904,6 +947,8 @@ export default {
       const h = await loadHistory();
       this.history = h.items;
       this.library = await loadLibrary();
+      this.theme = await getJson('bili_theme', 'dark');
+      logWarn('[bili] theme loaded=' + this.theme);
       const localLib = await loadLocalLibrary();
       this.watchLater = localLib.later;
       this.offlineItems = await loadOffline();
@@ -984,6 +1029,7 @@ export default {
           }
         })();
       }
+      if (this.netMode!=='offline') this.checkUpdate().catch(()=>{});
       // 直播服务器地址：启动时**后台**探测缓存的解析结果（2s 内无响应 → 重新解析并回写缓存）。
       // 不阻塞首屏；结果只影响直播播放，失败不打扰用户（进「我的」手动测连即可）。
       if (this.netMode!=='offline' && (this.live.addr || this.live.resolvedAddr)) {
@@ -2636,6 +2682,42 @@ export default {
       logWarn('[bili] logout; rcmd cache invalidated');
     },
     openAccounts(){ this.mineView='accounts'; this.accountNote=''; },
+    async checkUpdate(){
+      if(this.updateChecking)return;
+      this.updateChecking=true;this.updateNote='检查中…';
+      try{
+        const r=await fetchLatestRelease();
+        if(!r.ok){this.updateNote='检查失败';return;}
+        this.updateInfo=r;
+        this.updateNote=isNewer(r.tag,APP_VERSION)?('发现 '+r.tag):'已是最新';
+        logWarn('[bili] update check latest='+r.tag+' current='+APP_VERSION+' newer='+isNewer(r.tag,APP_VERSION));
+      }catch(e){this.updateNote='检查失败';}
+      finally{this.updateChecking=false;}
+    },
+    toggleTheme(){ this.theme = this.theme==='light' ? 'dark' : 'light'; setJson('bili_theme', this.theme); logWarn('[bili] theme=' + this.theme); },
+    async openDynamic(){
+      this.mineView='dynamic'; this.dynamicItems=[]; this.dynamicOffset=''; this.dynamicMore=true; this.dynamicNote='';
+      await this.loadMoreDynamic();
+    },
+    async loadMoreDynamic(){
+      if(this.dynamicLoading||!this.dynamicMore)return;
+      if(this.netMode!=='account'){ this.dynamicNote='关注动态需要账号模式登录'; return; }
+      this.dynamicLoading=true;
+      try{
+        const r=await fetchDynamicFeed(this.client,this.dynamicOffset);
+        if(!r.ok){ this.dynamicNote='动态加载失败：'+(r.message||r.stage); return; }
+        this.dynamicItems=this.dynamicItems.concat(r.items);
+        this.dynamicOffset=r.offset;
+        this.dynamicMore=r.hasMore;
+        this.dynamicNote=r.items.length?'':'暂无动态';
+        logWarn('[bili] dynamic load n=' + r.items.length + ' more=' + r.hasMore);
+      }catch(e){ this.dynamicNote='动态加载失败'; }
+      finally{ this.dynamicLoading=false; }
+    },
+    playDynamic(d){
+      if(!d||!d.bvid)return;
+      this.onPlayItem({ bvid:d.bvid, title:d.title, cover:d.cover, up:d.name, durationSec:0 });
+    },
     onWebQrLogin(){
       if(this.netMode==='offline'){this.cloudNote='离线模式不能登录';return;}
       this.cancelConfirmation();
