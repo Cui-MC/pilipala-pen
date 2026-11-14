@@ -1,0 +1,4 @@
+{
+  global: custom_init_jsapis;
+  local: *;
+};
