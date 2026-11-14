@@ -1,6 +1,6 @@
 # 劈里啪啦-pen
 
-**有道词典笔 X5 / X7 上的哔哩哔哩播放器**（Falcon / QuickJS mini-app，Vue 2 SFC）。当前版本号为 `2.12.0`。
+**有道词典笔 X5 / X7 上的哔哩哔哩播放器**（Falcon / QuickJS mini-app，Vue 2 SFC）。当前版本号为 `1.0.0`，这是本项目首个公开发布版本，汇总了此前内部迭代的全部能力。
 
 在逻辑分辨率 800×254 的设备屏幕上提供推荐流、DASH 播放、视频/图文/直播三栏搜索、图文阅读、评论浏览/发表、TV 协议扫码登录与播放历史。
 弹幕已于 v2.7.0 移除，以避免弱设备上的逐帧文字渲染拖慢视频解码。
@@ -14,24 +14,28 @@
 > ② **外网链路修复**（STUN 打洞 + Cloudflare 301 场景）：CF 的 301 规则**会丢弃 query string**（`best/live?room=...` → `xyz:端口/live`，服务端 400）；`jsapi.http` 不跟随 301，重定向解析改走 **native libcurl**（`FOLLOWLOCATION=1`）拿终点 host 回写 `resolvedAddr`，播放直连打洞地址绕过 301；降级（解析失败）不再回写缓存；探测超时 2s/5s → 8s/15s（打洞端口 TCP connect 实测可达 5s+）；直播首帧上限 15s→60s、并禁用断流重启（`-ss` seek 对 HLS 直播滑动窗口无效，会卡死循环）。
 > **30 分钟外网长测**（某在播房间，手机热点 + STUN 打洞）：帧率 **29.95fps**、位置增速 **1.00x 实时**、**underrun 0 次**（修复前 8 次累计 3.17s）、丢帧/重启 0；音画偏移 `d` 全程稳定，仅 19.7 分钟处一次外网抖动导致音频进程短暂断供 ~2s（偏移最深 -2232ms），**伺服 30s 内自愈到 -40ms，无永久落后**（修复前会永久落后 1.5s）。
 
-![version](https://img.shields.io/badge/version-2.12.0-blue)
+![version](https://img.shields.io/badge/version-1.0.0-blue)
 ![license](https://img.shields.io/badge/license-GPL--3.0-green)
 
 ## 截图
 
-**主页（推荐流）**
+真机 有道 X7 实测（Fluent 深色界面）：
 
-![主页](docs/screenshots/home.png)
+| 首页 | 搜索 |
+| --- | --- |
+| ![首页](docs/screenshots/2.12/01-首页.png) | ![搜索](docs/screenshots/2.12/02-搜索.png) |
 
-**播放中**
+| 播放中 | 起播加载 |
+| --- | --- |
+| ![播放中](docs/screenshots/2.12/03-播放页.png) | ![加载中](docs/screenshots/2.12/04-播放页-加载中.png) |
 
-![播放中](docs/screenshots/playing.png)
+## 关于 AI 辅助开发
 
-**评论区**
+本项目在架构设计、代码实现、合并重构与文档编写过程中使用了 AI 编程助手（OpenAI Codex、Anthropic Claude Code）辅助，所有功能改动均通过自动化测试与词典笔真机验证后提交。
 
-![评论区](docs/screenshots/comments.png)
+## 参考与致谢
 
-以上为 `2.7.1` 在真机 有道 X5 上的实测截图  
+本项目参考并延续了 [56dz/PenBili](https://github.com/56dz/PenBili)（原 PenBili-CVI）的架构与实现思路，同时在接口与交互上参考了 [BiliTerminal-RE](https://github.com/zisekongling/BiliTerminal-RE) 与 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus)。本项目以 GPL-3.0 许可证发布，衍生使用请遵循相同许可证。
 
 ## 功能
 
@@ -45,7 +49,9 @@
 - **图文阅读**：专栏详情以文本/图片混排块渲染（opus 结构化段落优先，content HTML 兜底）；正文按块级标签分段（每段独立成块），段内 `<br>` 视为软换行；`/x/article/view` 需 WBI 签名，走 native libcurl 传输并携带完整浏览器头（瘦请求头会被风控判 -352）；图片按原始比例等比渲染。
 - **登录**：TV 协议扫码登录、登录态持久化、过期检查与刷新。
 
-## 2.12.0：扩展版接入（多账号 / 离线 / 社交）
+## 历史迭代：2.12 扩展版接入（多账号 / 离线 / 社交）
+
+> 以下为内部迭代记录，`1.0.0` 首个公开发布已包含这些能力。
 
 把 Codex 时期的扩展版（`repair/modified`，基于 2.9.4 开发）接入 2.11 主源码，保留 2.11 的 X7 适配、进度条、音量/缩放与工具面板。
 

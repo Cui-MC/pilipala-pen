@@ -219,7 +219,7 @@
         <text v-if="liveNote" class="mine-notice">{{ liveNote }}</text>
         <div class="mine-row">
           <text class="mine-label">劈里啪啦</text>
-          <text class="mine-value">v2.12.0 · {{ profile ? '已登录' : '匿名' }}</text>
+          <text class="mine-value">v1.0.0 · {{ profile ? '已登录' : '匿名' }}</text>
         </div>
       </scroller>
 
