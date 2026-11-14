@@ -6,15 +6,23 @@
 
 ## 界面
 
-真机 有道 X7 实拍：
+真机 有道 X7 实拍（v1.0.1）：
 
-| 首页 | 搜索 |
+| 首页（深色） | 我的 |
 | --- | --- |
-| ![首页](docs/screenshots/2.12/01-首页.png) | ![搜索](docs/screenshots/2.12/02-搜索.png) |
+| ![首页](docs/screenshots/1.0.1/01-首页-深色.png) | ![我的](docs/screenshots/1.0.1/02-我的-深色.png) |
 
-| 播放中 | 起播加载 |
+| 账号管理 | 添加账号 |
 | --- | --- |
-| ![播放中](docs/screenshots/2.12/03-播放页.png) | ![加载中](docs/screenshots/2.12/04-播放页-加载中.png) |
+| ![账号管理](docs/screenshots/1.0.1/03-账号管理.png) | ![添加账号](docs/screenshots/1.0.1/04-添加账号.png) |
+
+| 关注动态 | 搜索 |
+| --- | --- |
+| ![关注动态](docs/screenshots/1.0.1/05-关注动态.png) | ![搜索](docs/screenshots/1.0.1/06-搜索-深色.png) |
+
+| 播放 | 首页（浅色） |
+| --- | --- |
+| ![播放](docs/screenshots/1.0.1/07-播放.png) | ![首页浅色](docs/screenshots/1.0.1/08-首页-浅色.png) |
 
 ## 功能
 
@@ -30,7 +38,7 @@
 - **资料库**：播放历史、稍后再看、收藏夹，支持与账号同步（只增不删）。
 - **三种模式**：账号模式、访客模式（不携带登录态、不上报历史）、离线模式（禁止联网，只播放已缓存内容）。
 - **离线下载**：视频可缓存到本地，带进度与空间管理，删除/取消均需确认。
-- **界面**：紧凑 Fluent 深色风格，适配 800×254 逻辑分辨率。
+- **界面**：紧凑 Fluent 风格，支持亮色 / 暗色主题，适配 800×254 逻辑分辨率。
 
 ## 设备与限制
 
@@ -94,7 +102,7 @@ docs/       测试记录与界面截图
 
 ## 参考与致谢
 
-- [56dz/PenBili](https://github.com/56dz/PenBili)：本项目的早期工作来源与架构参考。
+- [56dz/PenBili-CVI](https://github.com/56dz/PenBili-CVI)：本项目的早期工作来源与架构参考。
 - [BiliTerminal-RE](https://github.com/zisekongling/BiliTerminal-RE)、[PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus)：接口与交互参考。
 - [bilibili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect)：B 站接口文档参考。
 
