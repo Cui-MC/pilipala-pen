@@ -1,6 +1,6 @@
 import { httpGet } from './net.js';
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.0.1';
 const REPO = 'Cui-MC/pilipala-pen';
 const RAW = 'https://raw.githubusercontent.com/' + REPO + '/main/docs/assets/icons/';
 // 词典笔到 GitHub raw 的 DNS 会被劫持到 127.0.0.1；这里准备多个镜像，按顺序尝试。
