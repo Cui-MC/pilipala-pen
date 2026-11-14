@@ -8,6 +8,7 @@ export const API = {
   finger: '/x/frontend/finger/spi', article: '/x/article/view',
   replies: '/x/v2/reply', subReplies: '/x/v2/reply/reply', addReply: '/x/v2/reply/add',
   qrGenerate: '/x/passport-tv-login/qrcode/auth_code', qrPoll: '/x/passport-tv-login/qrcode/poll',
+  cookieInfo: '/x/passport-login/web/cookie/info',
   favFolders: '/x/v3/fav/folder/created/list-all', favVideos: '/x/v3/fav/resource/list', related: '/x/web-interface/archive/related',
   triple: '/x/web-interface/archive/like/triple',
   like: '/x/web-interface/archive/like', coin: '/x/web-interface/coin/add',

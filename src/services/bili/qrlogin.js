@@ -97,8 +97,7 @@ export const QR_STATE = {
 // poll 状态码在外层 code；调用方用此表放行后交本函数 switch
 export const POLL_ACCEPT_CODES = [0, 86039, 86090, 86038];
 
-export function parsePoll(res) {
-  if (!res || res.ok === false) {
+export function parsePoll(res) {  if (!res || res.ok === false) {
     if (res && typeof res.code === 'number' && POLL_ACCEPT_CODES.indexOf(res.code) < 0) {
       return { state: QR_STATE.ERROR, stage: 'api', code: res.code, message: 'code=' + res.code + ' ' + (res.message || '') };
     }
@@ -119,7 +118,9 @@ export function parsePoll(res) {
       state: QR_STATE.OK,
       cookies: ex.cookies,
       mid: Number(d.mid) || 0,
-      refreshToken: typeof d.refresh_token === 'string' ? d.refresh_token : ''
+      accessToken: typeof d.access_token === 'string' ? d.access_token : '',
+      refreshToken: typeof d.refresh_token === 'string' ? d.refresh_token : '',
+      expiresIn: Number(d.expires_in) || 0
     };
   }
   if (code === 86039) return { state: QR_STATE.WAITING, message: res.message || '未扫码' };
@@ -166,4 +167,50 @@ export function loginExpired(cookies, nowMs) {
   if (!cookies.expiresAt) return false;
   const now = Number(nowMs) || Date.now();
   return now >= cookies.expiresAt - 60000;
+}
+
+// ---------------- Web 扫码登录（实验） ----------------
+// 与 TV 扫码不同：成功响应在 data.url 的 query 中直接带回 Cookie 参数，
+// 因此不依赖读取 Set-Cookie 响应头。
+export const WEB_QR_GEN_URL = 'https://passport.bilibili.com/x/passport-login/web/qrcode/generate';
+export const WEB_QR_POLL_URL = 'https://passport.bilibili.com/x/passport-login/web/qrcode/poll';
+
+export function parseWebGenerate(res) {
+  if (!res || res.ok === false) return { ok: false, message: (res && res.message) || '生成二维码失败' };
+  const d = res.data || {};
+  if (!d.url || !d.qrcode_key) return { ok: false, message: '响应缺少 url 或 qrcode_key' };
+  return { ok: true, url: String(d.url), key: String(d.qrcode_key) };
+}
+
+function cookieParams(url) {
+  const out = {};
+  const q = String(url || '').split('?')[1] || '';
+  q.split('&').forEach((pair) => {
+    const i = pair.indexOf('=');
+    if (i <= 0) return;
+    const k = decodeURIComponent(pair.slice(0, i));
+    const v = decodeURIComponent(pair.slice(i + 1));
+    out[k] = v;
+  });
+  return out;
+}
+
+export function parseWebPoll(res) {
+  if (!res || res.ok === false) return { state: 'error', message: (res && res.message) || '轮询失败' };
+  const d = res.data || {};
+  const code = Number(d.code);
+  if (Number(res.code) === 0 && code === 0) {
+    const cookies = cookieParams(d.url);
+    if (!cookies.SESSDATA) return { state: 'error', message: '登录成功但响应未包含 SESSDATA' };
+    return {
+      state: 'ok',
+      cookies: cookies,
+      refreshToken: typeof d.refresh_token === 'string' ? d.refresh_token : '',
+      mid: Number(cookies.DedeUserID) || 0
+    };
+  }
+  if (code === 86101) return { state: 'waiting', message: '未扫码' };
+  if (code === 86090) return { state: 'scanned', message: '已扫码，请在手机上确认' };
+  if (code === 86038) return { state: 'expired', message: '二维码已失效' };
+  return { state: 'error', message: 'code=' + code + ' ' + (d.message || res.message || '') };
 }

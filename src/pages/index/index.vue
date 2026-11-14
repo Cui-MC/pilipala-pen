@@ -10,6 +10,10 @@
           :class="tab === t.id ? 'tab tab-on' : 'tab'"
           @click="selectTab(t.id)"
         >
+          <image v-if="t.id==='rcmd'" class="tab-icon" src="https://raw.githubusercontent.com/Cui-MC/pilipala-pen/main/docs/assets/icons/home.png"></image>
+          <image v-else-if="t.id==='hot'" class="tab-icon" src="https://raw.githubusercontent.com/Cui-MC/pilipala-pen/main/docs/assets/icons/ranking.png"></image>
+          <image v-else-if="t.id==='search'" class="tab-icon" src="https://raw.githubusercontent.com/Cui-MC/pilipala-pen/main/docs/assets/icons/class.png"></image>
+          <image v-else class="tab-icon" src="https://raw.githubusercontent.com/Cui-MC/pilipala-pen/main/docs/assets/icons/relation.png"></image>
           <text :class="tab === t.id ? 'tab-text tab-text-on' : 'tab-text'">{{ t.label }}</text>
         </div>
         <text class="bar-status">{{ statusText }}</text>
@@ -140,21 +144,11 @@
 
       <!-- 我的：登录态 + 播放历史 + 自检入口；mineView='qr' 时切换为扫码视图 -->
       <scroller v-else-if="mineView === 'info'" class="list">
-        <div class="mine-row" @click="openFavorites"><text class="mine-label">我的收藏夹 ›</text><text class="mine-value">{{ netMode==='offline'?'已缓存列表':'账号收藏' }}</text></div>
+        <div class="mine-row" @click="openFavorites"><text class="mine-label">我的收藏夹</text><text class="mine-value">{{ netMode==='offline'?'已缓存列表':'账号收藏' }} ›</text></div>
         <div class="more-row"><div class="more-half" @click="openLibrary('history')"><text class="more-text">播放历史 ›</text></div><div class="more-half" @click="openLibrary('later')"><text class="more-text">稍后再看 ›</text></div></div>
-        <div class="mine-row" @click="changeMode('account')"><text class="mine-label">账号模式</text><text class="mine-value">{{ netMode==='account'?'当前':'切换' }}</text></div>
-        <div class="mine-row" @click="changeMode('guest')"><text class="mine-label">访客模式 · 不携带登录态/不上报历史</text><text class="mine-value">{{ netMode==='guest'?'当前':'切换' }}</text></div>
-        <div class="mine-row" @click="changeMode('offline')"><text class="mine-label">离线模式 · 禁止联网</text><text class="mine-value">{{ netMode==='offline'?'当前':'切换' }}</text></div>
-        <text class="mine-notice" @click="cancelConfirmation">{{ confirmNote }}</text>
-        <text class="mine-notice">{{ cloudNote }}</text>
-        <div class="mine-row" @click="onGoLogin"><text class="mine-label">添加账号 / 重新登录（保留已保存账号）</text></div>
-        <text v-if="identityBusy" class="mine-notice">账号切换中…</text>
-        <div v-for="a in accounts" :key="'account'+a.id">
-          <div class="mine-row" @click="switchAccount(a)"><text class="mine-label">切换到 {{ a.login.uname || a.id }}</text></div>
-          <div class="mine-row" @click="deleteAccount(a)"><text class="mine-label">{{ pendingConfirm && pendingConfirm.action==='delete-account:'+a.id ? '再次点击确认移除此账号' : '移除此账号（需确认）' }}</text></div>
-        </div>
-        <div class="mine-row" @click="refreshCloud"><text class="mine-label">刷新云端历史/稍后再看</text></div>
-        <div class="mine-row" @click="openDownloads"><text class="mine-label">离线下载 / 缓存管理</text><text class="mine-value">{{ offlineItems.length }} 个视频</text></div>
+        <div class="mine-row" @click="openAccounts"><text class="mine-label">账号管理</text><text class="mine-value">{{ profile ? profile.uname : '未登录' }} ›</text></div>
+        <div class="mine-row" @click="openDownloads"><text class="mine-label">离线下载 / 缓存管理</text><text class="mine-value">{{ offlineItems.length }} 个视频 ›</text></div>
+        <text v-if="cloudNote" class="mine-notice">{{ cloudNote }}</text>
 
         <div class="mine-head">
           <div class="mine-idcol">
@@ -164,35 +158,7 @@
             </text>
           </div>
         </div>
-        <div v-if="!profile" class="mine-row" @click="onGoLogin">
-          <text class="mine-label">扫码登录 B 站账号</text>
-          <text class="mine-value">›</text>
-        </div>
-        <!-- 未登录说明（收官文案）：视频显示风险 + 行动引导 -->
-        <text v-if="!profile" class="mine-notice">未登录时视频可能无法正常显示，登录后体验更完整</text>
-        <div v-else class="mine-row" @click="onLogout">
-          <text class="mine-label">{{ pendingConfirm && pendingConfirm.action==='logout'?'再次点击确认退出':'退出登录' }}</text>
-          <text class="mine-value">{{ profile.uname }}</text>
-        </div>
-        <div class="mine-row" @click="onRefreshProfile">
-          <text class="mine-label">刷新登录态</text>
-          <text class="mine-value">{{ profileStatus }}</text>
-        </div>
-        <div v-if="profile" class="mine-row" @click="onAccountStats">
-          <text class="mine-label">硬币 {{ profile.money }} · 经验 {{ profile.exp }}</text>
-          <text class="mine-value">点击刷新账号统计</text>
-        </div>
-        <text v-if="accountStats" class="mine-notice">关注 {{ accountStats.following }} · 粉丝 {{ accountStats.follower }} · 动态 {{ accountStats.dynamic }}</text>
-        <text v-if="accountNote" class="mine-notice">{{ accountNote }}</text>
-        <div class="mine-row" @click="openFavorites"><text class="mine-label">我的收藏夹</text><text class="mine-value">{{ profile ? '查看云端收藏 ›' : '请先扫码登录' }}</text></div>
-        <div class="mine-row" @click="onPrivateHistory">
-          <text class="mine-label">不记录本地历史</text>
-          <text class="mine-value">{{ library.privateHistory ? '已开启' : '已关闭' }}</text>
-        </div>
-        <div class="mine-row" @click="openLibrary('history')"><text class="mine-label">播放历史</text><text class="mine-value">{{ history.length }} 条 ›</text></div>
-        <div class="mine-row" @click="openLibrary('later')"><text class="mine-label">稍后再看</text><text class="mine-value">{{ watchLater.length }} 条 ›</text></div>
-        <div class="mine-row" @click="syncLibrary"><text class="mine-label">同步本地历史/稍后再看到当前账号</text></div>
-        <text class="mine-notice">{{ syncNote }}</text>
+        <div v-if="accountStats" class="mine-notice">关注 {{ accountStats.following }} · 粉丝 {{ accountStats.follower }} · 动态 {{ accountStats.dynamic }}</div>
         <div class="mine-secrow">
           <text class="mine-sec">直播设置（转码服务器）</text>
         </div>
@@ -221,6 +187,35 @@
           <text class="mine-label">劈里啪啦</text>
           <text class="mine-value">v1.0.0 · {{ profile ? '已登录' : '匿名' }}</text>
         </div>
+      </scroller>
+
+      <!-- 账号管理：独立页面（登录方式、账号切换、Cookie 刷新） -->
+      <scroller v-else-if="mineView==='accounts'" class="list">
+        <div class="mine-row" @click="mineView='info'"><text class="mine-label">‹ 返回我的</text><text class="mine-value">账号管理</text></div>
+        <div class="mine-head">
+          <div class="mine-idcol">
+            <text class="mine-name">{{ profile ? profile.uname : '未登录' }}</text>
+            <text class="mine-id">{{ profile ? ('Lv.' + profile.level + ' · mid ' + profile.mid + ' · ' + profileStatus) : '登录后可同步收藏、历史与稍后再看' }}</text>
+          </div>
+        </div>
+        <div class="mine-row" @click="onGoLogin"><text class="mine-label">扫码登录（词典笔 TV）</text><text class="mine-value">推荐</text></div>
+        <div class="mine-row" @click="onWebQrLogin"><text class="mine-label">网页扫码登录</text><text class="mine-value">实验</text></div>
+        <div class="mine-row" @click="onPasswordLogin"><text class="mine-label">账号密码登录</text><text class="mine-value">实验</text></div>
+        <div class="mine-row" @click="onSmsLogin"><text class="mine-label">短信验证码登录</text><text class="mine-value">实验</text></div>
+        <div class="mine-row" @click="onImportCookie"><text class="mine-label">导入 Cookie</text><text class="mine-value">SESSDATA / bili_jct</text></div>
+        <div class="mine-row" @click="onRefreshCookie"><text class="mine-label">检查 / 刷新登录态</text><text class="mine-value">{{ profileStatus || '点击检查' }}</text></div>
+        <div class="mine-secrow"><text class="mine-sec">已保存账号（{{ accounts.length }}）</text></div>
+        <div v-for="a in accounts" :key="'acc'+a.id">
+          <div class="mine-row" @click="switchAccount(a)"><text class="mine-label">切换到 {{ a.login.uname || a.id }}</text><text class="mine-value">{{ String(a.id)===activeAccountId ? '当前' : '切换' }}</text></div>
+          <div class="mine-row" @click="deleteAccount(a)"><text class="mine-label">{{ pendingConfirm && pendingConfirm.action==='delete-account:'+a.id ? '再次点击确认移除' : '移除该账号' }}</text></div>
+        </div>
+        <div class="mine-secrow"><text class="mine-sec">使用模式</text></div>
+        <div class="mine-row" @click="changeMode('account')"><text class="mine-label">账号模式</text><text class="mine-value">{{ netMode==='account'?'当前':'切换' }}</text></div>
+        <div class="mine-row" @click="changeMode('guest')"><text class="mine-label">访客模式 · 不携带登录态</text><text class="mine-value">{{ netMode==='guest'?'当前':'切换' }}</text></div>
+        <div class="mine-row" @click="changeMode('offline')"><text class="mine-label">离线模式 · 禁止联网</text><text class="mine-value">{{ netMode==='offline'?'当前':'切换' }}</text></div>
+        <div class="mine-row" @click="onLogout"><text class="mine-label">{{ pendingConfirm && pendingConfirm.action==='logout'?'再次点击确认退出':'退出当前登录' }}</text></div>
+        <text class="mine-notice">{{ accountNote }}</text>
+        <text class="mine-notice" @click="cancelConfirmation">{{ confirmNote }}</text>
       </scroller>
 
       <scroller v-else-if="mineView==='favorites'" class="list">
@@ -263,6 +258,7 @@
       <div v-else-if="mineView==='qr'" class="qr-wrap">
         <div class="qr-left">
           <text class="qr-state">{{ qr.message }}</text>
+          <text class="qr-hint">{{ qrMode==='web' ? '网页扫码登录（实验）' : '词典笔扫码登录' }}</text>
           <text class="qr-hint">打开手机B站 App 扫码</text>
           <text class="qr-hint">{{ qr.state === 'waiting' ? '剩余 ' + qr.seconds + ' 秒' : '' }}</text>
           <div class="info-spacer"></div>
@@ -374,11 +370,19 @@
     </div>
 
     <div v-if="mode==='play' && commentsOpen && commentsPanel!=='comments'" class="comments-col">
-      <div class="comments-head"><text class="comments-title">{{ commentsPanel==='intro'?'视频简介':commentsPanel==='related'?'相关推荐':'更多选项' }}</text><div class="ctrl comments-close" @click="closeComments"><text class="ctrl-text">返回播放</text></div></div>
+      <div class="comments-head"><text class="comments-title">{{ commentsPanel==='intro'?'视频简介':commentsPanel==='related'?'相关推荐':commentsPanel==='meta'?'视频信息':'更多选项' }}</text><div class="ctrl comments-close" @click="closeComments"><text class="ctrl-text">返回播放</text></div></div>
       <scroller class="comments-scroll">
         <template v-if="commentsPanel==='intro'">
           <text class="reply-name">{{ infoTitle }}</text><text class="reply-meta">{{ infoUp }} · {{ play.session.bvid }}</text>
           <text class="detail-description">{{ introLoading?'简介加载中…':introText }}</text>
+        </template>
+        <template v-else-if="commentsPanel==='meta'">
+          <text class="reply-status">{{ metaNote }}</text>
+          <text v-if="videoOnline" class="detail-description">当前 {{ videoOnline.total }} 人在线 · {{ videoOnline.count }} 次播放</text>
+          <div v-if="videoTags.length" class="search-recent">
+            <div v-for="t in videoTags" :key="'tag'+t.id" class="recent-chip"><text class="recent-text">{{ t.name }}</text></div>
+          </div>
+          <text v-else class="reply-status">暂无标签</text>
         </template>
         <template v-else-if="commentsPanel==='related'">
           <text class="reply-status">{{ extraNote }}</text>
@@ -389,6 +393,7 @@
           <div v-if="!play.session.live" class="mine-row" @click="onTriple"><text class="mine-label">一键三联：点赞 / 投币 / 收藏（需确认）</text></div>
           <div v-if="!play.session.live" class="mine-row" @click="openRelated"><text class="mine-label">相关推荐</text></div>
           <div v-if="!play.session.live" class="mine-row" @click="openIntroduction"><text class="mine-label">视频简介</text></div>
+          <div v-if="!play.session.live" class="mine-row" @click="openMeta"><text class="mine-label">标签 / 在线人数</text></div>
           <div v-if="!play.session.live" class="mine-row" @click="openComments"><text class="mine-label">评论 / 展开回复</text></div>
           <div v-if="!play.session.live" class="mine-row" @click="onToggleWatchLater"><text class="mine-label">{{ isWatchLater(play.session.bvid)?'移出稍后再看':'加入稍后再看' }}</text></div>
           <div v-if="!play.session.live" class="mine-row" @click="downloadOffline"><text class="mine-label">下载离线视频</text></div>
@@ -419,9 +424,9 @@
         <text v-if="introSummary && introHasMore && !introExpanded" class="info-intro-more">展开简介</text>
         <!-- 点赞 / 投币 / 收藏 三个独立操作 -->
         <div v-if="!play.session.live" class="social-row">
-          <div :class="likeDone[socialKey] ? 'social-btn social-btn-done' : 'social-btn'" @click="onLikeVideo"><text class="social-btn-text">点赞</text></div>
-          <div :class="coinDone[socialKey] ? 'social-btn social-btn-done' : 'social-btn'" @click="onCoinVideo"><text class="social-btn-text">投币</text></div>
-          <div class="social-btn" @click="onFavoriteVideo"><text class="social-btn-text">收藏</text></div>
+          <div :class="likeDone[socialKey] ? 'social-btn social-btn-done' : 'social-btn'" @click="onLikeVideo"><image class="social-icon" src="https://raw.githubusercontent.com/Cui-MC/pilipala-pen/main/docs/assets/icons/like.png"></image><text class="social-btn-text">点赞</text></div>
+          <div :class="coinDone[socialKey] ? 'social-btn social-btn-done' : 'social-btn'" @click="onCoinVideo"><image class="social-icon" src="https://raw.githubusercontent.com/Cui-MC/pilipala-pen/main/docs/assets/icons/coin.png"></image><text class="social-btn-text">投币</text></div>
+          <div class="social-btn" @click="onFavoriteVideo"><image class="social-icon" src="https://raw.githubusercontent.com/Cui-MC/pilipala-pen/main/docs/assets/icons/collect.png"></image><text class="social-btn-text">收藏</text></div>
         </div>
         <text v-if="socialNote" class="info-social-note">{{ socialNote }}</text>
         <!-- 评论区入口（直播无评论区，显示播放态） -->
@@ -519,6 +524,7 @@ import { loadOffline, saveOffline, loadDownloads, saveDownloads, downloadMeta, d
 import { resolveVideoUrl } from '../../services/play_session.js';
 import { favoriteFolders, favoriteVideos, relatedVideos, recentSearches, rememberSearch, clearSearches } from '../../services/library_extra.js';
 import { tripleVideo, likeVideo, coinVideo } from '../../services/bili/social.js';
+import { fetchVideoTags, fetchVideoOnline } from '../../services/bili/video.js';
 import { API, APP_UA } from '../../services/bili/piliplus_api.js';
 import { loadHistory, saveHistory, pushHistory, formatHistoryTime } from '../../services/history.js';
 import {
@@ -531,7 +537,11 @@ import {
   POLL_ACCEPT_CODES,
   TV_GEN_URL,
   TV_POLL_URL,
-  tvForm
+  tvForm,
+  WEB_QR_GEN_URL,
+  WEB_QR_POLL_URL,
+  parseWebGenerate,
+  parseWebPoll
 } from '../../services/bili/qrlogin.js';
 import { httpGet, httpGetTextNative, cancelNativePosts } from '../../services/net.js';
 import { fetchReplies, addReply, fetchSubReplies } from '../../services/bili/reply.js';
@@ -675,7 +685,7 @@ export default {
       progressSteps: Array.from({ length: 20 }, (_, i) => i),
       progressDrag: null,
       watchLater: [],
-      performanceMode: false, identityBusy: false, netMode: 'guest', accounts: [], offlineItems: [], cloudNote: '', confirmNote: '', pendingConfirm: null, cacheNote: '', extraItems: [], extraFolders: [], extraFolder: null, extraPage: 1, extraMore: false, extraBusy: false, extraEpoch: 0, extraNote: '', searchRecent: [], downloadTasks: [], downloadBusy: false, cacheFree: '', replyDraft: null, replyTarget: null, expandedComments: {}, replyThreadEpoch: 0, replySending: false, commentsPanel: 'comments', socialNote: '', tripleBusy: false, tripleDone: {}, likeBusy: false, likeDone: {}, coinBusy: false, coinDone: {}, introText: '', introLoading: false, introExpanded: false, syncNote: '', syncBusy: false, libraryPage: 1, historyCursor: {}, libraryMore: true,
+      performanceMode: false, identityBusy: false, netMode: 'guest', accounts: [], offlineItems: [], cloudNote: '', confirmNote: '', pendingConfirm: null, cacheNote: '', accountNote: '', extraItems: [], extraFolders: [], extraFolder: null, extraPage: 1, extraMore: false, extraBusy: false, extraEpoch: 0, extraNote: '', videoTags: [], videoOnline: null, metaNote: '', searchRecent: [], downloadTasks: [], downloadBusy: false, cacheFree: '', replyDraft: null, replyTarget: null, expandedComments: {}, replyThreadEpoch: 0, replySending: false, commentsPanel: 'comments', socialNote: '', tripleBusy: false, tripleDone: {}, likeBusy: false, likeDone: {}, coinBusy: false, coinDone: {}, introText: '', introLoading: false, introExpanded: false, syncNote: '', syncBusy: false, libraryPage: 1, historyCursor: {}, libraryMore: true,
       buvidShort: '',
       seekStepSec: SEEK_STEP_MS / 1000,
       play: idlePlay(),
@@ -689,6 +699,7 @@ export default {
       profile: null,
       profileStatus: '',
       qr: { state: 'idle', rows: [], size: 0, seconds: 180, message: '准备中…', key: '' },
+      qrMode: 'tv',
       // 评论（评论覆盖面板：scroller 滑动 + 行内子楼）
       replies: [],
       replyPage: 1,
@@ -743,6 +754,10 @@ export default {
     },
     infoUp() {
       return this.play.session ? this.play.session.up : '';
+    },
+    activeAccountId() {
+      const lg = this.session && this.session.login;
+      return lg ? String(lg.mid || lg.DedeUserID || '') : '';
     },
     // 右栏简介摘要：优先取会话里的 description，其次取已加载的 introText。
     introSummary() {
@@ -919,20 +934,57 @@ export default {
         this.buvidShort = '触点 ' + sess.buvid3.slice(0, 8) + '…' + sess.buvid3.slice(-4);
       }
       if (this.netMode === 'account' && sess.login && sess.login.SESSDATA) {
-        // 登录态恢复：Cookie 立即生效（首屏请求依赖它）；nav 验证放后台不阻塞首屏
+        // Cookie 立即生效；先用本地会话乐观恢复界面，再在后台验证。
+        // 冷启动时网络可能尚未就绪，nav 失败不再让用户手动点“刷新登录态”。
         this.applyIdentity();
-        this.profileStatus = '验证中…';
-        const restoreGen=this.gen,restoreToken=sess.login.SESSDATA;
+        const lg = sess.login;
+        this.profile = {
+          ok: true,
+          mid: Number(lg.mid) || Number(lg.DedeUserID) || 0,
+          uname: lg.uname || '',
+          face: lg.face || '',
+          level: Number(lg.level) || 0,
+          exp: 0,
+          money: 0,
+          vipType: 0
+        };
+        this.profileStatus = '已恢复，验证中…';
+        logWarn('[bili] session restore start mode=' + this.netMode + ' mid=' + this.profile.mid);
+        const restoreGen = this.gen, restoreToken = lg.SESSDATA;
         (async () => {
-          const prof = parseNavProfile(await this.client.request(API.nav));
-          if(this.gen!==restoreGen||this.netMode!=='account'||!this.session.login||this.session.login.SESSDATA!==restoreToken)return;
-          if (prof.ok) {
-            this.profile = prof;
-            this.profileStatus = '已验证';
-            logWarn('[bili] session restored mid=' + prof.mid + ' uname=' + prof.uname);
-          } else {
-            this.profileStatus = prof.stage === 'unauthorized' ? '已过期，请重新扫码' : ('验证失败：' + prof.message);
+          try {
+          for (let attempt = 0; attempt < 3; attempt++) {
+            if (this.gen !== restoreGen || this.netMode !== 'account' || !this.session.login || this.session.login.SESSDATA !== restoreToken) return;
+            logWarn('[bili] session restore attempt ' + (attempt + 1));
+            const prof = parseNavProfile(await this.client.request(API.nav));
+            logWarn('[bili] nav verify ok=' + prof.ok + ' stage=' + (prof.stage || '-'));
+            if (this.gen !== restoreGen || this.netMode !== 'account' || !this.session.login || this.session.login.SESSDATA !== restoreToken) return;
+            if (prof.ok) {
+              this.profile = prof;
+              this.profileStatus = '已验证';
+              logWarn('[bili] session restored mid=' + prof.mid + ' uname=' + prof.uname);
+              return;
+            }
+            if (prof.stage === 'unauthorized') {
+              let refreshed = false;
+              try { refreshed = await this.refreshCookieViaToken(); } catch (e) { refreshed = false; }
+              if (refreshed) continue;
+              this.profile = null;
+              this.profileStatus = '已过期，请重新扫码';
+              logWarn('[bili] session expired');
+              return;
+            }
+            if (attempt < 2) {
+              await this.sleep(1200 * (attempt + 1));
+              this.applyIdentity();
+              continue;
+            }
+            this.profileStatus = '验证失败：' + prof.message;
             logWarn('[bili] session restore verify fail: ' + prof.stage + ' ' + prof.message);
+            return;
+          }
+          } catch (e) {
+            logWarn('[bili] session restore error: ' + ((e && e.message) || e));
           }
         })();
       }
@@ -2153,6 +2205,17 @@ export default {
       this.closeComments();this.mode='browse';this.play=idlePlay();this.tab='mine';this.mineView='info';logWarn('[bili] SOCIAL_READONLY_FINISHED');
     },
     openMore(){this.commentsPanel='more';this.socialNote='';if(!this.commentsOpen){this.commentsOpen=true;player.pauseRender().catch(()=>{});}},
+    openMeta(){ this.openMore(); this.commentsPanel='meta'; this.loadVideoMeta(); },
+    async loadVideoMeta(){
+      const it=this.play.session;
+      if(!it||it.live)return;
+      this.metaNote='加载中…';
+      const tags=await fetchVideoTags(this.client,it.bvid);
+      const online=await fetchVideoOnline(this.client,it.bvid,it.cid);
+      this.videoTags=tags.ok?tags.items:[];
+      this.videoOnline=online.ok?online:null;
+      this.metaNote=(tags.ok?'':'标签加载失败；')+(online.ok?'':'在线人数加载失败');
+    },
     async openIntroduction(){
       this.openMore();this.commentsPanel='intro';const it=this.play.session,gen=this.gen;
       this.introText=it.description||'暂无简介';this.introLoading=false;
@@ -2419,6 +2482,7 @@ export default {
       const myGen = ++this.gen;
       this.stopPoll();
       this.mineView = 'qr';
+      this.qrMode = 'tv';
       this.qr = { state: 'generate', rows: [], size: 0, seconds: 180, message: '正在生成二维码…', key: '' };
       await this.startQrLogin(myGen);
     },
@@ -2493,7 +2557,11 @@ export default {
       const merged = Object.assign({}, sess, {
         version: 2,
         login: Object.assign({}, r.cookies, {
-          loggedAt: Date.now()
+          loggedAt: Date.now(),
+          accessToken: r.accessToken || '',
+          refreshToken: r.refreshToken || '',
+          tokenExpiresAt: r.expiresIn ? Date.now() + Number(r.expiresIn) * 1000 : 0,
+          loginVia: 'tv'
         })
       });
       await saveSession(merged);
@@ -2527,20 +2595,22 @@ export default {
       this.netMode='account';await setJson('bili_mode','account');this.applyIdentity();await this.refreshCloud();
       await this.sleep(1200);
       if (myGen !== this.gen) return;
-      this.mineView = 'info';
+      this.mineView = 'accounts';
+      this.accountNote = '扫码登录成功';
     },
     onCancelQr() {
       this.gen++; // 轮询循环 guard 退出
       cancelNativePosts(); // 丢弃在途 poll（幂等）
       this.mineView = 'info';
       this.qr.state = 'idle';
+      this.qrMode = 'tv';
       logWarn('[bili] qr cancelled');
     },
     // 扫码页单一主按钮分发：等待中=取消回列表；过期/出错=真·重新生成（原"重新生成"按钮行为是退出，名不副实）
     onQrPrimary() {
       if (this.qr.state === 'expired' || this.qr.state === 'error') {
         logWarn('[bili] qr regenerate');
-        this.onGoLogin();
+        if (this.qrMode === 'web') this.onWebQrLogin(); else this.onGoLogin();
         return;
       }
       this.onCancelQr();
@@ -2569,8 +2639,109 @@ export default {
       this.rcmdItems = [];
       logWarn('[bili] logout; rcmd cache invalidated');
     },
-    async onRefreshProfile() {
-      if(this.netMode!=='account')return;
+    openAccounts(){ this.mineView='accounts'; this.accountNote=''; },
+    onWebQrLogin(){
+      if(this.netMode==='offline'){this.cloudNote='离线模式不能登录';return;}
+      this.cancelConfirmation();
+      this.accountNote='';
+      this.mineView='qr';
+      this.qrMode='web';
+      this.qr={ state:'generate', rows:[], size:0, seconds:180, message:'正在生成网页二维码…', key:'' };
+      const myGen=++this.gen;
+      this.stopPoll();
+      this.startWebQrLogin(myGen);
+    },
+    async startWebQrLogin(myGen){
+      let res=null;
+      try{
+        const r=await httpGet(WEB_QR_GEN_URL,{ headers:{'User-Agent':DEFAULT_UA,Referer:'https://www.bilibili.com/'}, timeout:12000 });
+        res=JSON.parse((r&&r.body)||'{}');
+        if(Number(res.code)!==0) res={ ok:false, message:res.message||('code='+res.code) };
+      }catch(e){ res={ ok:false, message:(e&&e.message)||'网络请求失败' }; }
+      if(myGen!==this.gen)return;
+      const g=parseWebGenerate(res);
+      if(!g.ok){ this.qr.state='error'; this.qr.message='生成失败：'+g.message; logWarn('[bili] web qr generate fail'); return; }
+      const enc=encodeQr(g.url,{});
+      if(!enc.ok||enc.size>49){ this.qr.state='error'; this.qr.message='二维码超尺寸'; return; }
+      this.qr.key=g.key;
+      this.qr.rows=gridToRows(enc.grid,enc.size);
+      this.qr.size=enc.size;
+      this.qr.state='waiting';
+      this.qr.message='请用手机B站扫码';
+      logWarn('[bili] web qr generate ok size='+enc.size);
+      await this.pollWebQr(g.key,myGen);
+    },
+    async pollWebQr(key,myGen){
+      for(let i=0;i<POLL_MAX_ROUNDS;i++){
+        if(myGen!==this.gen)return;
+        await this.sleep(POLL_INTERVAL_MS);
+        if(myGen!==this.gen)return;
+        let res=null;
+        try{
+          const r=await httpGet(WEB_QR_POLL_URL+'?qrcode_key='+encodeURIComponent(key)+'&source=main-fe-header',{ headers:{'User-Agent':DEFAULT_UA,Referer:'https://www.bilibili.com/'}, timeout:12000 });
+          res=JSON.parse((r&&r.body)||'{}');
+        }catch(e){ continue; }
+        if(myGen!==this.gen)return;
+        this.qr.seconds=Math.max(0,180-(i+1)*Math.round(POLL_INTERVAL_MS/1000));
+        const p=parseWebPoll(res);
+        if(p.state==='waiting'){ this.qr.state='waiting'; this.qr.message=p.message; continue; }
+        if(p.state==='scanned'){ this.qr.state='scanned'; this.qr.message=p.message; continue; }
+        if(p.state==='expired'){ this.qr.state='expired'; this.qr.message=p.message; return; }
+        if(p.state==='error'){ this.qr.state='error'; this.qr.message=p.message; return; }
+        const sess=await loadSession();
+        sess.login={ SESSDATA:p.cookies.SESSDATA, bili_jct:p.cookies.bili_jct||'', DedeUserID:p.cookies.DedeUserID||'', DedeUserID__ckMd5:p.cookies['DedeUserID__ckMd5']||'', expiresAt:Number(p.cookies.Expires)||0, mid:p.mid, uname:'', level:0, face:'', loggedAt:Date.now(), refreshToken:p.refreshToken, loginVia:'web' };
+        await saveSession(sess);
+        this.session=await loadSession();
+        this.netMode='account'; await setJson('bili_mode','account');
+        this.applyIdentity();
+        this.accounts=await rememberAccount(this.session);
+        this.profileStatus='验证中…';
+        await this.onRefreshProfile();
+        this.mineView='accounts'; this.qrMode='tv'; this.accountNote='网页扫码登录成功';
+        logWarn('[bili] web qr login ok mid='+p.mid);
+        return;
+      }
+      this.qr.state='expired'; this.qr.message='二维码已失效';
+    },
+    onPasswordLogin(){ this.accountNote='密码登录需要极验验证码与 RSA 加密，词典笔暂无法完成；请使用扫码或导入 Cookie。'; },
+    onSmsLogin(){ this.accountNote='短信登录需要极验验证码，词典笔暂无法完成；请使用扫码或导入 Cookie。'; },
+    async onImportCookie(){
+      if(this.imBusy)return;
+      this.imBusy=true;
+      try{
+        const r=await input.open({ value:'', placeholder:'粘贴 Cookie，例如 SESSDATA=...; bili_jct=...; DedeUserID=...', maxlength:2000 });
+        if(!(r&&r.confirmed))return;
+        const text=String(r.text||'');
+        const pick=(k)=>{const m=text.match(new RegExp('(?:^|[;\\s])'+k+'=([^;\\s]+)'));return m?decodeURIComponent(m[1]):'';};
+        const SESSDATA=pick('SESSDATA'), jct=pick('bili_jct'), uid=pick('DedeUserID'), ckmd5=pick('DedeUserID__ckMd5');
+        if(!SESSDATA){this.accountNote='未找到 SESSDATA，请粘贴完整 Cookie';return;}
+        const sess=await loadSession();
+        sess.login={ SESSDATA:SESSDATA, bili_jct:jct, DedeUserID:uid, DedeUserID__ckMd5:ckmd5, expiresAt:0, mid:Number(uid)||0, uname:'', level:0, face:'', loggedAt:Date.now() };
+        await saveSession(sess);
+        this.session=await loadSession();
+        this.netMode='account'; await setJson('bili_mode','account');
+        this.applyIdentity();
+        this.accounts=await rememberAccount(this.session);
+        this.profileStatus='验证中…';
+        await this.onRefreshProfile();
+        this.accountNote='Cookie 已导入';
+        logWarn('[bili] cookie imported len='+SESSDATA.length);
+      }catch(e){ this.accountNote='导入失败：'+((e&&e.message)||e); }
+      finally{ this.imBusy=false; }
+    },
+    async onRefreshCookie(){
+      const login=this.session&&this.session.login;
+      if(!login||!login.SESSDATA){ this.accountNote='还未登录'; return; }
+      this.accountNote='正在检查登录态…';
+      try{
+        const r=await this.client.request(API.cookieInfo,{ csrf: login.bili_jct||'' });
+        if(r.ok){ const d=r.data||{}; this.accountNote=d.refresh?'Cookie 需要刷新（自动刷新接入中）':'Cookie 状态正常'; }
+        else this.accountNote='检查失败：'+(r.message||r.stage);
+        await this.onRefreshProfile();
+      }catch(e){ this.accountNote='检查失败：'+((e&&e.message)||e); }
+    },
+    async refreshCookieViaToken(){ return false; },
+    async onRefreshProfile() {      if(this.netMode!=='account')return;
       const gen=this.gen,token=this.session&&this.session.login&&this.session.login.SESSDATA;
       const prof = parseNavProfile(await this.client.request(API.nav));
       if(gen!==this.gen||this.netMode!=='account'||token!==(this.session&&this.session.login&&this.session.login.SESSDATA))return;

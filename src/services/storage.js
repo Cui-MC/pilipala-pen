@@ -154,7 +154,12 @@ export function normalizeLogin(lg) {
     uname: typeof lg.uname === 'string' ? lg.uname : '',
     level: Number(lg.level) || 0,
     face: typeof lg.face === 'string' ? lg.face : '',
-    loggedAt: Number(lg.loggedAt) || 0
+    loggedAt: Number(lg.loggedAt) || 0,
+    // APP/Web 登录令牌（用于后续刷新；TV 登录会返回）
+    accessToken: typeof lg.accessToken === 'string' ? lg.accessToken : '',
+    refreshToken: typeof lg.refreshToken === 'string' ? lg.refreshToken : '',
+    tokenExpiresAt: Number(lg.tokenExpiresAt) || 0,
+    loginVia: typeof lg.loginVia === 'string' ? lg.loginVia : ''
   };
 }
 
