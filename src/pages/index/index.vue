@@ -10,10 +10,6 @@
           :class="tab === t.id ? 'tab tab-on' : 'tab'"
           @click="selectTab(t.id)"
         >
-          <image v-if="t.id==='rcmd'" class="tab-icon" src="https://raw.githubusercontent.com/Cui-MC/pilipala-pen/main/docs/assets/icons/home.png"></image>
-          <image v-else-if="t.id==='hot'" class="tab-icon" src="https://raw.githubusercontent.com/Cui-MC/pilipala-pen/main/docs/assets/icons/ranking.png"></image>
-          <image v-else-if="t.id==='search'" class="tab-icon" src="https://raw.githubusercontent.com/Cui-MC/pilipala-pen/main/docs/assets/icons/class.png"></image>
-          <image v-else class="tab-icon" src="https://raw.githubusercontent.com/Cui-MC/pilipala-pen/main/docs/assets/icons/relation.png"></image>
           <text :class="tab === t.id ? 'tab-text tab-text-on' : 'tab-text'">{{ t.label }}</text>
         </div>
         <text class="bar-status">{{ statusText }}</text>
@@ -424,9 +420,9 @@
         <text v-if="introSummary && introHasMore && !introExpanded" class="info-intro-more">展开简介</text>
         <!-- 点赞 / 投币 / 收藏 三个独立操作 -->
         <div v-if="!play.session.live" class="social-row">
-          <div :class="likeDone[socialKey] ? 'social-btn social-btn-done' : 'social-btn'" @click="onLikeVideo"><image class="social-icon" src="https://raw.githubusercontent.com/Cui-MC/pilipala-pen/main/docs/assets/icons/like.png"></image><text class="social-btn-text">点赞</text></div>
-          <div :class="coinDone[socialKey] ? 'social-btn social-btn-done' : 'social-btn'" @click="onCoinVideo"><image class="social-icon" src="https://raw.githubusercontent.com/Cui-MC/pilipala-pen/main/docs/assets/icons/coin.png"></image><text class="social-btn-text">投币</text></div>
-          <div class="social-btn" @click="onFavoriteVideo"><image class="social-icon" src="https://raw.githubusercontent.com/Cui-MC/pilipala-pen/main/docs/assets/icons/collect.png"></image><text class="social-btn-text">收藏</text></div>
+          <div :class="likeDone[socialKey] ? 'social-btn social-btn-done' : 'social-btn'" @click="onLikeVideo"><text class="social-btn-text">点赞</text></div>
+          <div :class="coinDone[socialKey] ? 'social-btn social-btn-done' : 'social-btn'" @click="onCoinVideo"><text class="social-btn-text">投币</text></div>
+          <div class="social-btn" @click="onFavoriteVideo"><text class="social-btn-text">收藏</text></div>
         </div>
         <text v-if="socialNote" class="info-social-note">{{ socialNote }}</text>
         <!-- 评论区入口（直播无评论区，显示播放态） -->
