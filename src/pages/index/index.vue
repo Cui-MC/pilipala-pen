@@ -1,47 +1,38 @@
 <template>
   <div :class="[mode === 'play' ? 'page page-live' : 'page', theme === 'light' ? 'theme-light' : 'theme-dark']" :style="pageInsets">
     <!-- 左侧栏：浏览态=选项栏，播放态=播放控制，图文态=详情返回 -->
-    <div class="bar" :class="theme==='light' ? 'l-bar' : ''">
+    <div class="bar" :class="(theme==='light' ? 'l-bar' : '') + (wideScreen ? ' wide-bar' : '')">
       <text class="brand" :class="theme==='light' ? 'l-brand' : ''">{{ netMode === 'guest' ? '劈里啪啦 · 访客' : netMode === 'offline' ? '劈里啪啦 · 离线' : '劈里啪啦' }}</text>
       <template v-if="mode === 'browse'">
         <div
           v-for="t in tabs"
           :key="t.id"
-          :class="(tab === t.id ? 'tab tab-on' : 'tab') + (theme==='light' ? (tab === t.id ? ' l-tab l-tab-on' : ' l-tab') : '')"
+          :class="(tab === t.id ? 'tab tab-on' : 'tab') + (theme==='light' ? (tab === t.id ? ' l-tab l-tab-on' : ' l-tab') : '') + (wideScreen ? ' wide-tab' : '')"
           @click="selectTab(t.id)"
         >
-          <image v-if="t.id==='rcmd'" class="tab-icon" :width="18" :height="18" resize="contain" :style="{width:'18px',height:'18px'}" src="https://cdn.jsdelivr.net/gh/Cui-MC/pilipala-pen@main/docs/assets/icons/home.png"></image>
-          <image v-else-if="t.id==='hot'" class="tab-icon" :width="18" :height="18" resize="contain" :style="{width:'18px',height:'18px'}" src="https://cdn.jsdelivr.net/gh/Cui-MC/pilipala-pen@main/docs/assets/icons/ranking.png"></image>
-          <image v-else-if="t.id==='search'" class="tab-icon" :width="18" :height="18" resize="contain" :style="{width:'18px',height:'18px'}" src="https://cdn.jsdelivr.net/gh/Cui-MC/pilipala-pen@main/docs/assets/icons/class.png"></image>
-          <image v-else class="tab-icon" :width="18" :height="18" resize="contain" :style="{width:'18px',height:'18px'}" src="https://cdn.jsdelivr.net/gh/Cui-MC/pilipala-pen@main/docs/assets/icons/relation.png"></image>
+          <image v-if="t.id==='rcmd'" class="tab-icon" :width="18" :height="18" :src="icons.home"></image>
+          <image v-else-if="t.id==='hot'" class="tab-icon" :width="18" :height="18" :src="icons.ranking"></image>
+          <image v-else-if="t.id==='search'" class="tab-icon" :width="18" :height="18" :src="icons.class"></image>
+          <image v-else class="tab-icon" :width="18" :height="18" :src="icons.relation"></image>
           <text :class="(tab === t.id ? 'tab-text tab-text-on' : 'tab-text') + (theme==='light' ? (tab === t.id ? ' l-tab-text l-tab-text-on' : ' l-tab-text') : '')">{{ t.label }}</text>
         </div>
         <text class="bar-status" :class="theme==='light' ? 'l-bar-status' : ''">{{ statusText }}</text>
       </template>
       <template v-else-if="mode === 'article'">
-        <div class="ctrl" @click="onBackArticle" :class="theme==='light' ? 'l-ctrl' : ''">
+        <div class="ctrl" @click="onBackArticle" :class="(theme==='light' ? 'l-ctrl' : '') + (wideScreen ? ' wide-ctrl' : '')">
           <text class="ctrl-text" :class="theme==='light' ? 'l-ctrl-text' : ''">返回图文列表</text>
         </div>
         <text class="bar-time" :class="theme==='light' ? 'l-bar-time' : ''">图文详情</text>
         <text class="bar-state" :class="theme==='light' ? 'l-bar-state' : ''">评论区可在右栏进入</text>
       </template>
       <template v-else>
-        <div class="ctrl" @click="onBack" :class="theme==='light' ? 'l-ctrl' : ''">
+        <div class="ctrl" @click="onBack" :class="(theme==='light' ? 'l-ctrl' : '') + (wideScreen ? ' wide-ctrl' : '')">
           <text class="ctrl-text" :class="theme==='light' ? 'l-ctrl-text' : ''">返回列表</text>
         </div>
         <div class="ctrl ctrl-main" @click="onTogglePlay" :class="theme==='light' ? 'l-ctrl l-ctrl-main' : ''">
           <text class="ctrl-text" :class="theme==='light' ? 'l-ctrl-text' : ''">{{ btnText }}</text>
         </div>
-        <!-- 直播不支持定位（时长未知、HLS 只有滑动窗口）→ 隐藏 ±20s -->
-        <div v-if="!play.session.live" class="ctrl-row">
-          <div class="ctrl ctrl-half" @click="onSeek(-seekStepSec)" :class="theme==='light' ? 'l-ctrl' : ''">
-            <text class="ctrl-text" :class="theme==='light' ? 'l-ctrl-text' : ''">{{ '-' + seekStepSec + 's' }}</text>
-          </div>
-          <div class="ctrl ctrl-half" @click="onSeek(seekStepSec)" :class="theme==='light' ? 'l-ctrl' : ''">
-            <text class="ctrl-text" :class="theme==='light' ? 'l-ctrl-text' : ''">{{ '+' + seekStepSec + 's' }}</text>
-          </div>
-        </div>
-        <!-- 播放进度移至左栏 ±20 下方（用户指定布局） -->
+        <!-- 播放时间与触摸进度条 -->
         <text class="bar-time" :class="theme==='light' ? 'l-bar-time' : ''">{{ timeText }}</text>
         <div v-if="!play.session.live && play.session.durationMs > 0" class="progress-track" @touchmove="onProgressMove($event)" @touchend="onProgressEnd" @touchcancel="progressDrag = null">
           <div v-for="i in progressSteps" :key="'progress' + i" :class="(progressRatio * 20 > i ? 'progress-cell progress-cell-on' : 'progress-cell') + (theme==='light' ? (progressRatio * 20 > i ? ' l-progress-cell l-progress-cell-on' : ' l-progress-cell') : '')"
@@ -52,11 +43,11 @@
     </div>
 
     <!-- 浏览内容 -->
-    <div v-if="mode === 'browse'" class="content">
-      <div v-if="!(tab==='mine' && mineView==='qr')" class="browse-head" :class="theme==='light' ? 'l-browse-head' : ''"><text class="browse-title" :class="theme==='light' ? 'l-browse-title' : ''">{{ browseTitle }}</text><text class="browse-badge" :class="theme==='light' ? 'l-browse-badge' : ''">{{ netMode==='offline'?'离线模式':netMode==='guest'?'访客模式':'账号模式' }}</text></div>
+    <div v-if="mode === 'browse'" class="content" :class="wideScreen ? 'wide-content' : ''">
+      <div v-if="!(tab==='mine' && mineView==='qr')" class="browse-head" :class="(theme==='light' ? 'l-browse-head' : '') + (wideScreen ? ' wide-browse-head' : '')"><text class="browse-title" :class="theme==='light' ? 'l-browse-title' : ''">{{ browseTitle }}</text><text class="browse-badge" :class="theme==='light' ? 'l-browse-badge' : ''">{{ netMode==='offline'?'离线模式':netMode==='guest'?'访客模式':'账号模式' }}</text></div>
       <!-- 推荐 / 热门：视频行 + 底部（刷新 | 加载更多） -->
-      <scroller v-if="tab === 'rcmd' || tab === 'hot'" class="list">
-        <div v-for="it in currentItems" :key="it.bvid" class="vrow" @click="onPlayItem(it)" :class="theme==='light' ? 'l-vrow' : ''">
+      <scroller v-if="tab === 'rcmd' || tab === 'hot'" class="list" :class="wideScreen ? 'wide-list' : ''">
+        <div v-for="it in currentItems" :key="it.bvid" class="vrow" @click="onPlayItem(it)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')">
           <image class="thumb" :src="netMode === 'offline' ? '' : it.cover" :width="96" :height="54"></image>
           <div class="vinfo">
             <text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ it.title }}</text>
@@ -64,11 +55,11 @@
           </div>
           <div class="queue-action" @click="onQueue(it)"><text class="queue-text" :class="theme==='light' ? 'l-queue-text' : ''">{{ isQueued(it) ? '已加入' : '稍后看' }}</text></div>
         </div>
-        <div v-if="currentItems.length" class="more-row">
-          <div class="more-half" @click="onRefreshTab" :class="theme==='light' ? 'l-more-half' : ''">
+        <div v-if="currentItems.length" class="more-row" :class="wideScreen ? 'wide-more-row' : ''">
+          <div class="more-half" @click="onRefreshTab" :class="(theme==='light' ? 'l-more-half' : '') + (wideScreen ? ' wide-more-half' : '')">
             <text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">刷新</text>
           </div>
-          <div class="more-half" @click="tab === 'rcmd' ? loadMoreFromHot() : loadMoreHot()" :class="theme==='light' ? 'l-more-half' : ''">
+          <div class="more-half" @click="tab === 'rcmd' ? loadMoreFromHot() : loadMoreHot()" :class="(theme==='light' ? 'l-more-half' : '') + (wideScreen ? ' wide-more-half' : '')">
             <text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">{{ moreBtnText }}</text>
           </div>
         </div>
@@ -78,8 +69,18 @@
       </scroller>
 
       <!-- 搜索：关键词行 + 三分栏（视频/图文/直播）+ 结果 -->
-      <scroller v-else-if="tab === 'search'" class="list">
-        <div class="searchbar" @click="onOpenInput" :class="theme==='light' ? 'l-searchbar' : ''">
+      <scroller v-else-if="tab === 'dynamic'" class="list" :class="wideScreen ? 'wide-list' : ''">
+        <div class="mine-row" @click="refreshDynamic" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">关注动态</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ dynamicLoading ? '加载中…' : '刷新' }}</text></div>
+        <text v-if="dynamicNote" class="mine-notice" :class="theme==='light' ? 'l-mine-notice' : ''">{{ dynamicNote }}</text>
+        <div v-for="d in dynamicItems" :key="d.id" class="dyn-row" :class="(theme==='light' ? 'l-dyn-row' : '') + (wideScreen ? ' wide-dyn-row' : '')">
+          <div class="dyn-head"><text class="dyn-name" :class="theme==='light' ? 'l-dyn-name' : ''">{{ d.name }}</text><text class="dyn-time" :class="theme==='light' ? 'l-dyn-time' : ''">{{ d.time }}</text></div>
+          <text v-if="d.text" class="dyn-text" :class="theme==='light' ? 'l-dyn-text' : ''">{{ d.text }}</text>
+          <div v-if="d.bvid" class="vrow dyn-video" @click="playDynamic(d)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')"><image class="thumb" :src="d.cover" :width="96" :height="54"></image><div class="vinfo"><text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ d.title }}</text><text class="vmeta" :class="theme==='light' ? 'l-vmeta' : ''">{{ d.duration }}</text></div></div>
+        </div>
+        <div class="more-row" :class="wideScreen ? 'wide-more-row' : ''" @click="loadMoreDynamic"><text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">{{ dynamicLoading ? '加载中…' : dynamicMore ? '加载更多' : '没有更多了' }}</text></div>
+      </scroller>
+      <scroller v-else-if="tab === 'search'" class="list" :class="wideScreen ? 'wide-list' : ''">
+        <div class="searchbar" @click="onOpenInput" :class="(theme==='light' ? 'l-searchbar' : '') + (wideScreen ? ' wide-searchbar' : '')">
           <text class="search-kw" :class="theme==='light' ? 'l-search-kw' : ''">{{ keyword || '点此输入关键词搜索 B 站' }}</text>
           <div class="search-btn" :class="theme==='light' ? 'l-search-btn' : ''">
             <text class="search-btn-text" :class="theme==='light' ? 'l-search-btn-text' : ''">搜索</text>
@@ -100,10 +101,10 @@
             <text :class="(searchType === st.id ? 'stype-text stype-text-on' : 'stype-text') + (theme==='light' ? (searchType === st.id ? ' l-stype-text l-stype-text-on' : ' l-stype-text') : '')">{{ st.label }}</text>
           </div>
         </div>
-        <div v-if="searchType === 'video'" class="mine-row" @click="onSearchOrderCycle" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">视频排序</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ searchOrder === 'pubdate' ? '最新发布' : searchOrder === 'click' ? '最多播放' : '综合排序' }} · 点击切换</text></div>
+        <div v-if="searchType === 'video'" class="mine-row" @click="onSearchOrderCycle" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">视频排序</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ searchOrder === 'pubdate' ? '最新发布' : searchOrder === 'click' ? '最多播放' : '综合排序' }} · 点击切换</text></div>
         <!-- 视频：与推荐/热门同款卡片 -->
         <template v-for="it in searchItems">
-          <div v-if="it.kind === 'video'" :key="it.key" class="vrow" @click="onPlayItem(it)" :class="theme==='light' ? 'l-vrow' : ''">
+          <div v-if="it.kind === 'video'" :key="it.key" class="vrow" @click="onPlayItem(it)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')">
             <image class="thumb" :src="netMode === 'offline' ? '' : it.cover" :width="96" :height="54"></image>
             <div class="vinfo">
               <text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ it.title }}</text>
@@ -112,7 +113,7 @@
             <div class="queue-action" @click="onQueue(it)"><text class="queue-text" :class="theme==='light' ? 'l-queue-text' : ''">{{ isQueued(it) ? '已加入' : '稍后看' }}</text></div>
           </div>
           <!-- 图文：同款卡片，进入图文详情（评论区与视频同族，专栏实测 type=12） -->
-          <div v-else-if="it.kind === 'article'" :key="it.key" class="vrow" @click="openArticle(it)" :class="theme==='light' ? 'l-vrow' : ''">
+          <div v-else-if="it.kind === 'article'" :key="it.key" class="vrow" @click="openArticle(it)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')">
             <image class="thumb" :src="netMode==='offline' ? '' : (it.cover)" :width="96" :height="54"></image>
             <div class="vinfo">
               <text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ it.title }}</text>
@@ -120,7 +121,7 @@
             </div>
           </div>
           <!-- 直播：点击开播（经「我的 → 直播设置」里的转码服务器；未填地址 → 播放页提示） -->
-          <div v-else-if="it.kind === 'live'" :key="it.key" class="vrow" @click="onPlayItem(it)" :class="theme==='light' ? 'l-vrow' : ''">
+          <div v-else-if="it.kind === 'live'" :key="it.key" class="vrow" @click="onPlayItem(it)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')">
             <image class="thumb" :src="netMode==='offline' ? '' : (it.cover)" :width="96" :height="54"></image>
             <div class="vinfo">
               <text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ it.title }}</text>
@@ -129,11 +130,11 @@
           </div>
           </template>
           <!-- 与推荐/热门同款（刷新 | 加载更多）双按钮 -->
-        <div v-if="searchItems.length" class="more-row">
-          <div class="more-half" @click="onRefreshTab" :class="theme==='light' ? 'l-more-half' : ''">
+        <div v-if="searchItems.length" class="more-row" :class="wideScreen ? 'wide-more-row' : ''">
+          <div class="more-half" @click="onRefreshTab" :class="(theme==='light' ? 'l-more-half' : '') + (wideScreen ? ' wide-more-half' : '')">
             <text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">刷新</text>
           </div>
-          <div class="more-half" @click="loadMoreSearch" :class="theme==='light' ? 'l-more-half' : ''">
+          <div class="more-half" @click="loadMoreSearch" :class="(theme==='light' ? 'l-more-half' : '') + (wideScreen ? ' wide-more-half' : '')">
             <text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">{{ moreBtnText }}</text>
           </div>
         </div>
@@ -143,12 +144,12 @@
       </scroller>
 
       <!-- 我的：登录态 + 播放历史 + 自检入口；mineView='qr' 时切换为扫码视图 -->
-      <scroller v-else-if="mineView === 'info'" class="list">
-        <div class="mine-row" @click="openFavorites" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">我的收藏夹</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ netMode==='offline'?'已缓存列表':'账号收藏' }} ›</text></div>
-        <div class="more-row"><div class="more-half" @click="openLibrary('history')" :class="theme==='light' ? 'l-more-half' : ''"><text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">播放历史 ›</text></div><div class="more-half" @click="openLibrary('later')" :class="theme==='light' ? 'l-more-half' : ''"><text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">稍后再看 ›</text></div></div>
-        <div class="mine-row" @click="openAccounts" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">账号管理</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ profile ? profile.uname : '未登录' }} ›</text></div>
-        <div class="mine-row" @click="openDynamic" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">动态</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ dynamicItems.length ? dynamicItems.length + ' 条' : '关注的人' }} ›</text></div>
-        <div class="mine-row" @click="openDownloads" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">离线下载 / 缓存管理</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ offlineItems.length }} 个视频 ›</text></div>
+      <scroller v-else-if="mineView === 'info'" class="list" :class="wideScreen ? 'wide-list' : ''">
+        <div class="mine-row" @click="openFavorites" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">我的收藏夹</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ netMode==='offline'?'已缓存列表':'账号收藏' }} ›</text></div>
+        <div class="more-row" :class="wideScreen ? 'wide-more-row' : ''"><div class="more-half" @click="openLibrary('history')" :class="(theme==='light' ? 'l-more-half' : '') + (wideScreen ? ' wide-more-half' : '')"><text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">播放历史 ›</text></div><div class="more-half" @click="openLibrary('later')" :class="(theme==='light' ? 'l-more-half' : '') + (wideScreen ? ' wide-more-half' : '')"><text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">稍后再看 ›</text></div></div>
+        <div class="mine-row" @click="openAccounts" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">账号管理</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ profile ? profile.uname : '未登录' }} ›</text></div>
+        <div class="mine-row" @click="openDynamic" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">动态</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ dynamicItems.length ? dynamicItems.length + ' 条' : '关注的人' }} ›</text></div>
+        <div class="mine-row" @click="openDownloads" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">离线下载 / 缓存管理</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ offlineItems.length }} 个视频 ›</text></div>
         <text v-if="cloudNote" class="mine-notice" :class="theme==='light' ? 'l-mine-notice' : ''">{{ cloudNote }}</text>
 
         <div class="mine-head">
@@ -165,38 +166,38 @@
         <div class="mine-secrow">
           <text class="mine-sec" :class="theme==='light' ? 'l-mine-sec' : ''">直播设置（转码服务器）</text>
         </div>
-        <div class="mine-row" @click="onLiveAddrEdit" :class="theme==='light' ? 'l-mine-row' : ''">
+        <div class="mine-row" @click="onLiveAddrEdit" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')">
           <text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">服务器地址</text>
           <text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ live.addr || '未填写 · 点此输入' }}</text>
         </div>
-        <div class="mine-row" @click="onLiveBufferCycle" :class="theme==='light' ? 'l-mine-row' : ''">
+        <div class="mine-row" @click="onLiveBufferCycle" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')">
           <text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">服务端分片窗口</text>
           <text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ (live.bufMs / 1000).toFixed(0) }} s</text>
         </div>
-        <div class="mine-row" @click="onLiveQualityCycle" :class="theme==='light' ? 'l-mine-row' : ''">
+        <div class="mine-row" @click="onLiveQualityCycle" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')">
           <text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">直播画质</text>
           <text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ live.res === 254 ? '匹配屏幕' : live.res + 'p' }} · {{ live.bv }}{{ live.trans ? '' : ' · 直通' }}</text>
         </div>
-        <div class="mine-row" @click="onLiveProbe" :class="theme==='light' ? 'l-mine-row' : ''">
+        <div class="mine-row" @click="onLiveProbe" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')">
           <text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">测连服务器</text>
           <text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ liveTestText || '点此测试' }}</text>
         </div>
-        <div class="mine-row" @click="onLiveCacheClear" :class="theme==='light' ? 'l-mine-row' : ''">
+        <div class="mine-row" @click="onLiveCacheClear" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')">
           <text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">解析缓存</text>
           <text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ live.resolvedAddr || '空' }}</text>
         </div>
         <text v-if="liveNote" class="mine-notice" :class="theme==='light' ? 'l-mine-notice' : ''">{{ liveNote }}</text>
-        <div class="mine-row" @click="toggleTheme" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">外观</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ theme==='light' ? '浅色' : '深色' }} · 点击切换 ›</text></div>
-        <div class="mine-row" @click="checkUpdate" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">检查更新</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">v{{ appVersion }}{{ updateNote ? ' · ' + updateNote : '' }}</text></div>
-        <div class="mine-row" :class="theme==='light' ? 'l-mine-row' : ''">
+        <div class="mine-row" @click="toggleTheme" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">外观</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ theme==='light' ? '浅色' : '深色' }} · 点击切换 ›</text></div>
+        <div class="mine-row" @click="checkUpdate" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">检查更新</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">v{{ appVersion }}{{ updateNote ? ' · ' + updateNote : '' }}</text></div>
+        <div class="mine-row" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')">
           <text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">劈里啪啦</text>
           <text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">v1.0.1 · {{ profile ? '已登录' : '匿名' }}</text>
         </div>
       </scroller>
 
       <!-- 账号管理：独立页面（登录方式、账号切换、Cookie 刷新） -->
-      <scroller v-else-if="mineView==='accounts'" class="list">
-        <div class="mine-row" @click="mineView='info'" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">‹ 返回我的</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">账号管理</text></div>
+      <scroller v-else-if="mineView==='accounts'" class="list" :class="wideScreen ? 'wide-list' : ''">
+        <div class="mine-row" @click="mineView='info'" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">‹ 返回我的</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">账号管理</text></div>
         <div class="mine-head">
           <image v-if="avatarSrc" class="avatar" :src="avatarSrc" :width="40" :height="40"></image>
           <div v-else class="avatar avatar-fallback" :class="theme==='light' ? 'l-avatar-fallback' : ''"><text class="avatar-text" :class="theme==='light' ? 'l-avatar-text' : ''">{{ avatarLetter }}</text></div>
@@ -205,79 +206,79 @@
             <text class="mine-id" :class="theme==='light' ? 'l-mine-id' : ''">{{ profile ? ('Lv.' + profile.level + ' · mid ' + profile.mid + ' · ' + profileStatus) : '登录后可同步收藏、历史与稍后再看' }}</text>
           </div>
         </div>
-        <div class="mine-row" @click="mineView='login'" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">添加账号</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">扫码 / 密码 / 短信 / Cookie ›</text></div>
-        <div class="mine-row" @click="openDynamic" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">关注动态</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ dynamicItems.length ? dynamicItems.length + ' 条' : '查看 ›' }}</text></div>
-        <div class="mine-row" @click="toggleTheme" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">外观</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ theme==='light' ? '浅色' : '深色' }} · 点击切换 ›</text></div>
-        <div class="mine-row" @click="onRefreshCookie" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">检查 / 刷新登录态</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ profileStatus || '点击检查' }}</text></div>
+        <div class="mine-row" @click="mineView='login'" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">添加账号</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">扫码 / 密码 / 短信 / Cookie ›</text></div>
+        <div class="mine-row" @click="openDynamic" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">关注动态</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ dynamicItems.length ? dynamicItems.length + ' 条' : '查看 ›' }}</text></div>
+        <div class="mine-row" @click="toggleTheme" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">外观</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ theme==='light' ? '浅色' : '深色' }} · 点击切换 ›</text></div>
+        <div class="mine-row" @click="onRefreshCookie" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">检查 / 刷新登录态</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ profileStatus || '点击检查' }}</text></div>
         <div class="mine-secrow"><text class="mine-sec" :class="theme==='light' ? 'l-mine-sec' : ''">已保存账号（{{ accounts.length }}）</text></div>
         <div v-for="a in accounts" :key="'acc'+a.id">
-          <div class="mine-row" @click="switchAccount(a)" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">切换到 {{ a.login.uname || a.id }}</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ String(a.id)===activeAccountId ? '当前' : '切换' }}</text></div>
-          <div class="mine-row" @click="deleteAccount(a)" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ pendingConfirm && pendingConfirm.action==='delete-account:'+a.id ? '再次点击确认移除' : '移除该账号' }}</text></div>
+          <div class="mine-row" @click="switchAccount(a)" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">切换到 {{ a.login.uname || a.id }}</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ String(a.id)===activeAccountId ? '当前' : '切换' }}</text></div>
+          <div class="mine-row" @click="deleteAccount(a)" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ pendingConfirm && pendingConfirm.action==='delete-account:'+a.id ? '再次点击确认移除' : '移除该账号' }}</text></div>
         </div>
         <div class="mine-secrow"><text class="mine-sec" :class="theme==='light' ? 'l-mine-sec' : ''">使用模式</text></div>
-        <div class="mine-row" @click="changeMode('account')" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">账号模式</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ netMode==='account'?'当前':'切换' }}</text></div>
-        <div class="mine-row" @click="changeMode('guest')" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">访客模式 · 不携带登录态</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ netMode==='guest'?'当前':'切换' }}</text></div>
-        <div class="mine-row" @click="changeMode('offline')" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">离线模式 · 禁止联网</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ netMode==='offline'?'当前':'切换' }}</text></div>
-        <div class="mine-row" @click="onLogout" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ pendingConfirm && pendingConfirm.action==='logout'?'再次点击确认退出':'退出当前登录' }}</text></div>
+        <div class="mine-row" @click="changeMode('account')" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">账号模式</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ netMode==='account'?'当前':'切换' }}</text></div>
+        <div class="mine-row" @click="changeMode('guest')" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">访客模式 · 不携带登录态</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ netMode==='guest'?'当前':'切换' }}</text></div>
+        <div class="mine-row" @click="changeMode('offline')" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">离线模式 · 禁止联网</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ netMode==='offline'?'当前':'切换' }}</text></div>
+        <div class="mine-row" @click="onLogout" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ pendingConfirm && pendingConfirm.action==='logout'?'再次点击确认退出':'退出当前登录' }}</text></div>
         <text class="mine-notice" :class="theme==='light' ? 'l-mine-notice' : ''">{{ accountNote }}</text>
         <text class="mine-notice" @click="cancelConfirmation" :class="theme==='light' ? 'l-mine-notice' : ''">{{ confirmNote }}</text>
       </scroller>
 
-      <scroller v-else-if="mineView==='login'" class="list">
-        <div class="mine-row" @click="mineView='accounts'" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">‹ 返回账号管理</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">添加账号</text></div>
-        <div class="mine-row" @click="onGoLogin" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">扫码登录（词典笔 TV）</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">推荐</text></div>
-        <div class="mine-row" @click="onWebQrLogin" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">网页扫码登录</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">实验</text></div>
-        <div class="mine-row" @click="onPasswordLogin" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">账号密码登录</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">实验</text></div>
-        <div class="mine-row" @click="onSmsLogin" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">短信验证码登录</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">实验</text></div>
-        <div class="mine-row" @click="onImportCookie" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">导入 Cookie</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">SESSDATA / bili_jct</text></div>
+      <scroller v-else-if="mineView==='login'" class="list" :class="wideScreen ? 'wide-list' : ''">
+        <div class="mine-row" @click="mineView='accounts'" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">‹ 返回账号管理</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">添加账号</text></div>
+        <div class="mine-row" @click="onGoLogin" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">扫码登录（词典笔 TV）</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">推荐</text></div>
+        <div class="mine-row" @click="onWebQrLogin" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">网页扫码登录</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">实验</text></div>
+        <div class="mine-row" @click="onPasswordLogin" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">账号密码登录</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">实验</text></div>
+        <div class="mine-row" @click="onSmsLogin" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">短信验证码登录</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">实验</text></div>
+        <div class="mine-row" @click="onImportCookie" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">导入 Cookie</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">SESSDATA / bili_jct</text></div>
         <text class="mine-notice" :class="theme==='light' ? 'l-mine-notice' : ''">{{ accountNote }}</text>
       </scroller>
-      <scroller v-else-if="mineView==='dynamic'" class="list">
-        <div class="mine-row" @click="mineView='info'" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">‹ 返回我的</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">关注动态</text></div>
+      <scroller v-else-if="mineView==='dynamic'" class="list" :class="wideScreen ? 'wide-list' : ''">
+        <div class="mine-row" @click="mineView='info'" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">‹ 返回我的</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">关注动态</text></div>
         <text v-if="dynamicNote" class="mine-notice" :class="theme==='light' ? 'l-mine-notice' : ''">{{ dynamicNote }}</text>
-        <div v-for="d in dynamicItems" :key="d.id" class="dyn-row" :class="theme==='light' ? 'l-dyn-row' : ''">
+        <div v-for="d in dynamicItems" :key="d.id" class="dyn-row" :class="(theme==='light' ? 'l-dyn-row' : '') + (wideScreen ? ' wide-dyn-row' : '')">
           <div class="dyn-head"><text class="dyn-name" :class="theme==='light' ? 'l-dyn-name' : ''">{{ d.name }}</text><text class="dyn-time" :class="theme==='light' ? 'l-dyn-time' : ''">{{ d.time }}</text></div>
           <text v-if="d.text" class="dyn-text" :class="theme==='light' ? 'l-dyn-text' : ''">{{ d.text }}</text>
-          <div v-if="d.bvid" class="vrow dyn-video" @click="playDynamic(d)" :class="theme==='light' ? 'l-vrow' : ''">
+          <div v-if="d.bvid" class="vrow dyn-video" @click="playDynamic(d)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')">
             <image class="thumb" :src="d.cover" :width="96" :height="54"></image>
             <div class="vinfo"><text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ d.title }}</text><text class="vmeta" :class="theme==='light' ? 'l-vmeta' : ''">{{ d.duration }}</text></div>
           </div>
         </div>
-        <div class="more-row" @click="loadMoreDynamic"><text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">{{ dynamicLoading ? '加载中…' : dynamicMore ? '加载更多' : '没有更多了' }}</text></div>
+        <div class="more-row" :class="wideScreen ? 'wide-more-row' : ''" @click="loadMoreDynamic"><text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">{{ dynamicLoading ? '加载中…' : dynamicMore ? '加载更多' : '没有更多了' }}</text></div>
       </scroller>
-      <scroller v-else-if="mineView==='favorites'" class="list">
-        <div class="mine-row" @click="backFavorites" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ extraFolder?'‹ 收藏夹列表':'‹ 返回我的' }}</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ extraFolder?extraFolder.title:'我的收藏夹' }}</text></div>
+      <scroller v-else-if="mineView==='favorites'" class="list" :class="wideScreen ? 'wide-list' : ''">
+        <div class="mine-row" @click="backFavorites" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ extraFolder?'‹ 收藏夹列表':'‹ 返回我的' }}</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ extraFolder?extraFolder.title:'我的收藏夹' }}</text></div>
         <text class="reply-status" :class="theme==='light' ? 'l-reply-status' : ''">{{ extraNote }}</text>
-        <template v-if="!extraFolder"><div v-for="f in extraFolders" :key="'fav'+f.id" class="mine-row" @click="openFavoriteFolder(f)" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ f.title }}</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ f.count }} 个视频 ›</text></div></template>
+        <template v-if="!extraFolder"><div v-for="f in extraFolders" :key="'fav'+f.id" class="mine-row" @click="openFavoriteFolder(f)" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ f.title }}</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ f.count }} 个视频 ›</text></div></template>
         <template v-else>
-          <div v-for="it in extraItems" :key="'favvid'+it.bvid" class="vrow" @click="playExtraItem(it)" :class="theme==='light' ? 'l-vrow' : ''"><image class="thumb" :src="netMode==='offline'?'':it.cover" :width="96" :height="54"></image><div class="vinfo"><text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ it.title }}</text><text class="vmeta" :class="theme==='light' ? 'l-vmeta' : ''">{{ vmeta(it) }}</text></div></div>
+          <div v-for="it in extraItems" :key="'favvid'+it.bvid" class="vrow" @click="playExtraItem(it)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')"><image class="thumb" :src="netMode==='offline'?'':it.cover" :width="96" :height="54"></image><div class="vinfo"><text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ it.title }}</text><text class="vmeta" :class="theme==='light' ? 'l-vmeta' : ''">{{ vmeta(it) }}</text></div></div>
           <div v-if="extraMore" class="more" @click="loadFavoritePage"><text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">{{ extraBusy?'加载中…':'更多收藏' }}</text></div>
         </template>
       </scroller>
-      <scroller v-else-if="mineView==='downloads'" class="list">
-        <div class="mine-row" @click="mineView='info'" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">‹ 返回我的</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">离线下载</text></div>
+      <scroller v-else-if="mineView==='downloads'" class="list" :class="wideScreen ? 'wide-list' : ''">
+        <div class="mine-row" @click="mineView='info'" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">‹ 返回我的</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">离线下载</text></div>
         <text class="mine-sec" :class="theme==='light' ? 'l-mine-sec' : ''">{{ cacheFree }} · 重试将从头下载</text>
         <text class="mine-sec" :class="theme==='light' ? 'l-mine-sec' : ''">{{ cacheNote }} {{ confirmNote }}</text>
         <div v-for="d in downloadTasks" :key="'task'+d.bvid">
           <text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ d.title || d.bvid }}</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ downloadText(d) }}</text>
-          <div v-if="d.status==='running'" class="mine-row" @click="cancelDownload(d)" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">取消下载（需确认）</text></div>
-          <div v-else-if="d.status!=='done'" class="mine-row" @click="retryDownload(d)" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">重新获取地址并重试</text></div>
-          <div v-if="d.status!=='running'" class="mine-row" @click="deleteDownload(d)" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">删除任务及缓存（需确认）</text></div>
+          <div v-if="d.status==='running'" class="mine-row" @click="cancelDownload(d)" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">取消下载（需确认）</text></div>
+          <div v-else-if="d.status!=='done'" class="mine-row" @click="retryDownload(d)" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">重新获取地址并重试</text></div>
+          <div v-if="d.status!=='running'" class="mine-row" @click="deleteDownload(d)" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">删除任务及缓存（需确认）</text></div>
         </div>
         <text class="mine-sec" :class="theme==='light' ? 'l-mine-sec' : ''">已下载视频</text>
         <div v-for="o in offlineItems" :key="'cache'+o.bvid">
-          <div class="mine-row" @click="onPlayItem(o)" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">▶ {{ o.title || o.bvid }}</text></div>
-          <div class="mine-row" @click="deleteDownload(o)" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">删除缓存（需确认）</text></div>
+          <div class="mine-row" @click="onPlayItem(o)" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">▶ {{ o.title || o.bvid }}</text></div>
+          <div class="mine-row" @click="deleteDownload(o)" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">删除缓存（需确认）</text></div>
         </div>
       </scroller>
-      <scroller v-else-if="mineView==='history' || mineView==='later'" class="list">
-        <div class="mine-row" @click="mineView='info'" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">‹ 返回我的</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ mineView==='history'?'播放历史':'稍后再看' }} · {{ netMode==='account'?'云端':'本地' }}</text></div>
+      <scroller v-else-if="mineView==='history' || mineView==='later'" class="list" :class="wideScreen ? 'wide-list' : ''">
+        <div class="mine-row" @click="mineView='info'" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">‹ 返回我的</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ mineView==='history'?'播放历史':'稍后再看' }} · {{ netMode==='account'?'云端':'本地' }}</text></div>
         <text class="mine-notice" :class="theme==='light' ? 'l-mine-notice' : ''">{{ cloudNote }}</text>
-        <div v-for="it in (mineView==='history'?history:watchLater)" :key="'lib'+it.bvid" class="vrow" @click="playLibraryItem(it)" :class="theme==='light' ? 'l-vrow' : ''">
+        <div v-for="it in (mineView==='history'?history:watchLater)" :key="'lib'+it.bvid" class="vrow" @click="playLibraryItem(it)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')">
           <image class="thumb" :src="netMode==='offline'?'':it.cover" :width="96" :height="54"></image>
           <div class="vinfo"><text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ it.title }}</text><text class="vmeta" :class="theme==='light' ? 'l-vmeta' : ''">{{ it.up }} {{ mineView==='history'?historyTime(it.at):'' }}</text></div>
         </div>
-        <div class="mine-row" @click="loadMoreLibrary" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ netMode==='account' && libraryMore?'加载更多':'已显示全部本地内容' }}</text></div>
+        <div class="mine-row" @click="loadMoreLibrary" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ netMode==='account' && libraryMore?'加载更多':'已显示全部本地内容' }}</text></div>
         <text class="mine-notice" :class="theme==='light' ? 'l-mine-notice' : ''">离线模式仅能播放已经下载的视频</text>
       </scroller>
 
@@ -308,14 +309,14 @@
     </div>
 
     <!-- 评论覆盖面板：不透明覆盖播放/图文内容区（左栏控制保留；视频被盖 → 面板内滑动无视频可闪） -->
-    <div v-if="(mode === 'play' || mode === 'article') && commentsOpen && commentsPanel==='comments'" class="comments-col" :class="theme==='light' ? 'l-comments-col' : ''">
-      <div class="comments-head" :class="theme==='light' ? 'l-comments-head' : ''">
+    <div v-if="(mode === 'play' || mode === 'article') && commentsOpen && commentsPanel==='comments'" class="comments-col" :class="(theme==='light' ? 'l-comments-col' : '') + (wideScreen ? ' wide-comments-col' : '')">
+      <div class="comments-head" :class="(theme==='light' ? 'l-comments-head' : '') + (wideScreen ? ' wide-comments-head' : '')">
         <text class="comments-title" :class="theme==='light' ? 'l-comments-title' : ''">评论{{ replyCount ? ' · ' + replyCount : '' }}</text>
-        <div class="ctrl comments-close" @click="closeComments" :class="theme==='light' ? 'l-ctrl' : ''">
+        <div class="ctrl comments-close" @click="closeComments" :class="(theme==='light' ? 'l-ctrl' : '') + (wideScreen ? ' wide-ctrl' : '')">
           <text class="ctrl-text" :class="theme==='light' ? 'l-ctrl-text' : ''">{{ commentsBackLabel }}</text>
         </div>
       </div>
-      <scroller class="comments-scroll">
+      <scroller class="comments-scroll" :class="wideScreen ? 'wide-comments-scroll' : ''">
         <div class="reply-writeline">
           <div class="reply-write" @click="onWriteReply" :class="theme==='light' ? 'l-reply-write' : ''">
             <text class="reply-write-text" :class="theme==='light' ? 'l-reply-write-text' : ''">{{ replyDraft?'确认发布':'写评论' }}</text>
@@ -357,38 +358,38 @@
       </scroller>
     </div>
 
-    <div v-if="mode === 'play' && chaptersOpen" class="comments-col" :class="theme==='light' ? 'l-comments-col' : ''">
-      <div class="comments-head" :class="theme==='light' ? 'l-comments-head' : ''">
+    <div v-if="mode === 'play' && chaptersOpen" class="comments-col" :class="(theme==='light' ? 'l-comments-col' : '') + (wideScreen ? ' wide-comments-col' : '')">
+      <div class="comments-head" :class="(theme==='light' ? 'l-comments-head' : '') + (wideScreen ? ' wide-comments-head' : '')">
         <text class="comments-title" :class="theme==='light' ? 'l-comments-title' : ''">{{ favoritePicker ? '选择收藏夹' : '播放工具 / 选集' }}</text>
-        <div class="ctrl comments-close" @click="closeChapters" :class="theme==='light' ? 'l-ctrl' : ''"><text class="ctrl-text" :class="theme==='light' ? 'l-ctrl-text' : ''">返回播放</text></div>
+        <div class="ctrl comments-close" @click="closeChapters" :class="(theme==='light' ? 'l-ctrl' : '') + (wideScreen ? ' wide-ctrl' : '')"><text class="ctrl-text" :class="theme==='light' ? 'l-ctrl-text' : ''">返回播放</text></div>
       </div>
-      <scroller class="comments-scroll">
+      <scroller class="comments-scroll" :class="wideScreen ? 'wide-comments-scroll' : ''">
         <template v-if="favoritePicker">
-          <div class="mine-row" @click="favoritePicker = false" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">‹ 返回播放工具</text></div>
+          <div class="mine-row" @click="backFavoritePicker" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ favoriteReturnTo === 'playback' ? '‹ 返回播放' : '‹ 返回播放工具' }}</text></div>
           <text class="mine-notice" :class="theme==='light' ? 'l-mine-notice' : ''">{{ favoriteNote }}</text>
-          <div v-for="folder in favoriteChoices" :key="'choose' + folder.id" class="mine-row" @click="onChangeFavorite(folder)" :class="theme==='light' ? 'l-mine-row' : ''">
+          <div v-for="folder in favoriteChoices" :key="'choose' + folder.id" class="mine-row" @click="onChangeFavorite(folder)" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')">
             <text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ folder.title }}</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ folder.selected ? '已收藏 · 点击取消' : '点击收藏' }}</text>
           </div>
         </template>
         <template v-else>
           <text v-if="play.note" class="mine-notice" :class="theme==='light' ? 'l-mine-notice' : ''">{{ play.note }}</text>
-          <div class="mine-row" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">音量 {{ library.volume }}%</text>
+          <div class="mine-row" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">音量 {{ library.volume }}%</text>
             <div class="tool-button" @click="onVolume(-10)"><text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">－</text></div>
             <div class="tool-button" @click="onVolume(10)"><text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">＋</text></div>
             <div class="tool-button" @click="onVolumeMute"><text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">{{ library.volume ? '静音' : '恢复' }}</text></div>
           </div>
-          <div v-if="!play.session.live" class="mine-row" @click="onEndModeCycle" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">播完后</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ library.endMode === 'loop' ? '单集循环' : library.endMode === 'next' ? '自动下一P' : '停止' }}</text></div>
+          <div v-if="!play.session.live" class="mine-row" @click="onEndModeCycle" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">播完后</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ library.endMode === 'loop' ? '单集循环' : library.endMode === 'next' ? '自动下一P' : '停止' }}</text></div>
           <text v-if="playbackMetrics" class="mine-notice" :class="theme==='light' ? 'l-mine-notice' : ''">{{ playbackMetrics }}</text>
-          <div class="mine-row" @click="onZoomCycle" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">画面缩放</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ library.zoom }}% · 点击切换</text></div>
+          <div class="mine-row" @click="onZoomCycle" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">画面缩放</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ library.zoom }}% · 点击切换</text></div>
           <text class="mine-notice" :class="theme==='light' ? 'l-mine-notice' : ''">缩放仅作用于视频区域；100% 为默认，放大会居中裁切</text>
-          <div v-if="!play.session.live" class="mine-row" @click="onQueuePlaying" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ isQueued(play.session) ? '移出本地稍后再看' : '加入本地稍后再看' }}</text></div>
-          <div v-if="!play.session.live" class="mine-row" @click="openFavoritePicker" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">收藏到 B 站收藏夹</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ profile ? '选择收藏夹 ›' : '请先登录' }}</text></div>
-        <div v-for="p in play.session.pages" :key="'page' + p.cid" class="mine-row" @click="onSelectPage(p)" :class="theme==='light' ? 'l-mine-row' : ''">
+          <div v-if="!play.session.live" class="mine-row" @click="onQueuePlaying" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ isQueued(play.session) ? '移出本地稍后再看' : '加入本地稍后再看' }}</text></div>
+          <div v-if="!play.session.live" class="mine-row" @click="openFavoritePicker" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">收藏到 B 站收藏夹</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ profile ? '选择收藏夹 ›' : '请先登录' }}</text></div>
+        <div v-for="p in play.session.pages" :key="'page' + p.cid" class="mine-row" @click="onSelectPage(p)" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')">
           <text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ (p.cid === play.session.cid ? '正在播放 · ' : '') + 'P' + p.page + ' ' + p.title }}</text>
           <text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ vmeta({ durationSec: p.duration }) }}</text>
         </div>
-        <div class="mine-row" @click="openChapters" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ chaptersStatus || '章节时间点' }}</text></div>
-        <div v-for="(chapter, i) in chapters" :key="'chapter' + i" class="mine-row" @click="onChapterSeek(chapter)" :class="theme==='light' ? 'l-mine-row' : ''">
+        <div class="mine-row" @click="openChapters" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ chaptersStatus || '章节时间点' }}</text></div>
+        <div v-for="(chapter, i) in chapters" :key="'chapter' + i" class="mine-row" @click="onChapterSeek(chapter)" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')">
           <text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ chapter.title }}</text>
           <text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ vmeta({ durationSec: chapter.positionMs / 1000 }) || '00:00' }}</text>
         </div>
@@ -396,9 +397,9 @@
       </scroller>
     </div>
 
-    <div v-if="mode==='play' && commentsOpen && commentsPanel!=='comments'" class="comments-col" :class="theme==='light' ? 'l-comments-col' : ''">
-      <div class="comments-head" :class="theme==='light' ? 'l-comments-head' : ''"><text class="comments-title" :class="theme==='light' ? 'l-comments-title' : ''">{{ commentsPanel==='intro'?'视频简介':commentsPanel==='related'?'相关推荐':commentsPanel==='meta'?'视频信息':'更多选项' }}</text><div class="ctrl comments-close" @click="closeComments" :class="theme==='light' ? 'l-ctrl' : ''"><text class="ctrl-text" :class="theme==='light' ? 'l-ctrl-text' : ''">返回播放</text></div></div>
-      <scroller class="comments-scroll">
+    <div v-if="mode==='play' && commentsOpen && commentsPanel!=='comments'" class="comments-col" :class="(theme==='light' ? 'l-comments-col' : '') + (wideScreen ? ' wide-comments-col' : '')">
+      <div class="comments-head" :class="(theme==='light' ? 'l-comments-head' : '') + (wideScreen ? ' wide-comments-head' : '')"><text class="comments-title" :class="theme==='light' ? 'l-comments-title' : ''">{{ commentsPanel==='intro'?'视频简介':commentsPanel==='related'?'相关推荐':commentsPanel==='meta'?'视频信息':'更多选项' }}</text><div class="ctrl comments-close" @click="closeComments" :class="(theme==='light' ? 'l-ctrl' : '') + (wideScreen ? ' wide-ctrl' : '')"><text class="ctrl-text" :class="theme==='light' ? 'l-ctrl-text' : ''">返回播放</text></div></div>
+      <scroller class="comments-scroll" :class="wideScreen ? 'wide-comments-scroll' : ''">
         <template v-if="commentsPanel==='intro'">
           <text class="reply-name" :class="theme==='light' ? 'l-reply-name' : ''">{{ infoTitle }}</text><text class="reply-meta" :class="theme==='light' ? 'l-reply-meta' : ''">{{ infoUp }} · {{ play.session.bvid }}</text>
           <text class="detail-description" :class="theme==='light' ? 'l-detail-description' : ''">{{ introLoading?'简介加载中…':introText }}</text>
@@ -413,33 +414,35 @@
         </template>
         <template v-else-if="commentsPanel==='related'">
           <text class="reply-status" :class="theme==='light' ? 'l-reply-status' : ''">{{ extraNote }}</text>
-          <div v-for="it in extraItems" :key="'rel'+it.bvid" class="vrow related-row" @click="playRelatedItem(it)" :class="theme==='light' ? 'l-vrow' : ''"><image class="thumb" :src="netMode==='offline'?'':it.cover" :width="96" :height="54"></image><div class="vinfo related-info"><text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ it.title }}</text><text class="vmeta" :class="theme==='light' ? 'l-vmeta' : ''">{{ vmeta(it) }}</text></div></div>
+          <div v-for="it in extraItems" :key="'rel'+it.bvid" class="vrow related-row" @click="playRelatedItem(it)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')"><image class="thumb" :src="netMode==='offline'?'':it.cover" :width="96" :height="54"></image><div class="vinfo related-info"><text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ it.title }}</text><text class="vmeta" :class="theme==='light' ? 'l-vmeta' : ''">{{ vmeta(it) }}</text></div></div>
         </template>
         <template v-else>
           <text v-if="socialNote || cacheNote || confirmNote" class="reply-status" :class="theme==='light' ? 'l-reply-status' : ''">{{ socialNote }} {{ cacheNote }} {{ confirmNote }}</text>
-          <div v-if="!play.session.live" class="mine-row" @click="onTriple" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">一键三联：点赞 / 投币 / 收藏（需确认）</text></div>
-          <div v-if="!play.session.live" class="mine-row" @click="openRelated" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">相关推荐</text></div>
-          <div v-if="!play.session.live" class="mine-row" @click="openIntroduction" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">视频简介</text></div>
-          <div v-if="!play.session.live" class="mine-row" @click="openMeta" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">标签 / 在线人数</text></div>
-          <div v-if="!play.session.live" class="mine-row" @click="openComments" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">评论 / 展开回复</text></div>
-          <div v-if="!play.session.live" class="mine-row" @click="onToggleWatchLater" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ isWatchLater(play.session.bvid)?'移出稍后再看':'加入稍后再看' }}</text></div>
-          <div v-if="!play.session.live" class="mine-row" @click="downloadOffline" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">下载离线视频</text></div>
-          <div class="mine-row" @click="showDownloadManager" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">下载进度 / 缓存管理</text></div>
-          <div v-if="pendingConfirm" class="mine-row" @click="cancelConfirmation" :class="theme==='light' ? 'l-mine-row' : ''"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">取消待确认操作</text></div>
+          <div v-if="!play.session.live" class="mine-row" @click="onTriple" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">一键三联：点赞 / 投币 / 收藏（需确认）</text></div>
+          <div v-if="!play.session.live" class="mine-row" @click="openRelated" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">相关推荐</text></div>
+          <div v-if="!play.session.live" class="mine-row" @click="openIntroduction" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">视频简介</text></div>
+          <div v-if="!play.session.live" class="mine-row" @click="openMeta" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">标签 / 在线人数</text></div>
+          <div v-if="!play.session.live" class="mine-row" @click="openComments" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">评论 / 展开回复</text></div>
+          <div v-if="!play.session.live" class="mine-row" @click="onToggleWatchLater" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ isWatchLater(play.session.bvid)?'移出稍后再看':'加入稍后再看' }}</text></div>
+          <div v-if="!play.session.live" class="mine-row" @click="downloadOffline" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">下载离线视频</text></div>
+          <div class="mine-row" @click="showDownloadManager" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">下载进度 / 缓存管理</text></div>
+          <div v-if="pendingConfirm" class="mine-row" @click="cancelConfirmation" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">取消待确认操作</text></div>
 
         </template>
       </scroller>
     </div>
 
+    <!-- 覆盖视频矩形外的信箱留白，不遮挡视频像素。 -->
+    <div v-for="(mask, i) in videoMasks" :key="'video-mask-' + i" class="video-letterbox-mask" :style="mask"></div>
     <!-- 播放内容：中列视频洞 + 右列信息（评论面板打开时两列收起） -->
-    <div v-if="mode === 'play' && !commentsOpen && !chaptersOpen" class="play-col">
+    <div v-if="mode === 'play' && !commentsOpen && !chaptersOpen" class="play-col" :class="wideScreen ? 'wide-play-col' : ''">
       <hole v-if="holeVisible" class="video-hole"></hole>
       <div v-else class="play-idle">
         <text class="play-idle-text">{{ idleText }}</text>
       </div>
     </div>
-    <div v-if="mode === 'play' && !commentsOpen && !chaptersOpen" class="info-col" :class="theme==='light' ? 'l-info-col' : ''">
-      <scroller class="info-scroll">
+    <div v-if="mode === 'play' && !commentsOpen && !chaptersOpen" class="info-col playback-info-col" :class="(theme==='light' ? 'l-info-col' : '') + (wideScreen ? ' wide-info-col wide-playback-info' : '')">
+      <scroller class="info-scroll" :class="wideScreen ? 'wide-info-scroll' : ''">
         <text class="info-title playback-title" :class="theme==='light' ? 'l-info-title' : ''">{{ infoTitle }}</text>
         <text class="info-up" :class="theme==='light' ? 'l-info-up' : ''">{{ infoUp }}</text>
         <!-- 简介摘要：折叠两行，点击展开全文 -->
@@ -450,26 +453,26 @@
         >{{ introSummary }}</text>
         <text v-if="introSummary && introHasMore && !introExpanded" class="info-intro-more">展开简介</text>
         <!-- 点赞 / 投币 / 收藏 三个独立操作 -->
-        <div v-if="!play.session.live" class="social-row">
-          <div :class="(likeDone[socialKey] ? 'social-btn social-btn-done' : 'social-btn') + (theme==='light' ? (likeDone[socialKey] ? ' l-social-btn l-social-btn-done' : ' l-social-btn') : '')" @click="onLikeVideo"><image class="social-icon" :width="14" :height="14" resize="contain" :style="{width:'14px',height:'14px'}" src="https://cdn.jsdelivr.net/gh/Cui-MC/pilipala-pen@main/docs/assets/icons/like.png"></image><text class="social-btn-text" :class="theme==='light' ? 'l-social-btn-text' : ''">点赞</text></div>
-          <div :class="(coinDone[socialKey] ? 'social-btn social-btn-done' : 'social-btn') + (theme==='light' ? (coinDone[socialKey] ? ' l-social-btn l-social-btn-done' : ' l-social-btn') : '')" @click="onCoinVideo"><image class="social-icon" :width="14" :height="14" resize="contain" :style="{width:'14px',height:'14px'}" src="https://cdn.jsdelivr.net/gh/Cui-MC/pilipala-pen@main/docs/assets/icons/coin.png"></image><text class="social-btn-text" :class="theme==='light' ? 'l-social-btn-text' : ''">投币</text></div>
-          <div class="social-btn" @click="onFavoriteVideo" :class="theme==='light' ? 'l-social-btn' : ''"><image class="social-icon" :width="14" :height="14" resize="contain" :style="{width:'14px',height:'14px'}" src="https://cdn.jsdelivr.net/gh/Cui-MC/pilipala-pen@main/docs/assets/icons/collect.png"></image><text class="social-btn-text" :class="theme==='light' ? 'l-social-btn-text' : ''">收藏</text></div>
+        <div v-if="!play.session.live" class="social-row" :class="wideScreen ? 'wide-social-row' : ''">
+          <div :class="(likeDone[socialKey] ? 'social-btn social-btn-done' : 'social-btn') + (theme==='light' ? (likeDone[socialKey] ? ' l-social-btn l-social-btn-done' : ' l-social-btn') : '')" @click="onLikeVideo"><image class="social-icon" :width="14" :height="14" resize="contain" :style="{width:'14px',height:'14px'}" :src="icons.like"></image><text class="social-btn-text" :class="theme==='light' ? 'l-social-btn-text' : ''">{{ likeDone[socialKey] ? '已赞' : '点赞' }}</text></div>
+          <div :class="(coinDone[socialKey] ? 'social-btn social-btn-done' : 'social-btn') + (theme==='light' ? (coinDone[socialKey] ? ' l-social-btn l-social-btn-done' : ' l-social-btn') : '')" @click="onCoinVideo"><image class="social-icon" :width="14" :height="14" resize="contain" :style="{width:'14px',height:'14px'}" :src="icons.coin"></image><text class="social-btn-text" :class="theme==='light' ? 'l-social-btn-text' : ''">投币</text></div>
+          <div class="social-btn" @click="onFavoriteVideo" :class="theme==='light' ? 'l-social-btn' : ''"><image class="social-icon" :width="14" :height="14" resize="contain" :style="{width:'14px',height:'14px'}" :src="icons.collect"></image><text class="social-btn-text" :class="theme==='light' ? 'l-social-btn-text' : ''">收藏</text></div>
         </div>
         <text v-if="socialNote" class="info-social-note">{{ socialNote }}</text>
         <!-- 评论区入口（直播无评论区，显示播放态） -->
-        <div v-if="!play.session.live" class="info-ctrl" @click="openComments" :class="theme==='light' ? 'l-info-ctrl' : ''">
+        <div v-if="!play.session.live" class="info-ctrl" @click="openComments" :class="(theme==='light' ? 'l-info-ctrl' : '') + (wideScreen ? ' wide-info-ctrl' : '')">
           <text class="info-ctrl-text" :class="theme==='light' ? 'l-info-ctrl-text' : ''">评论区{{ replyCount ? ' · ' + replyCount : '' }}</text>
         </div>
         <text v-else class="info-live-tag" :class="theme==='light' ? 'l-info-live-tag' : ''">{{ play.state === 'playing' ? '直播中' : stateLabel }}</text>
-        <div class="info-ctrl" @click="onToggleWatchLater()" :class="theme==='light' ? 'l-info-ctrl' : ''">
+        <div class="info-ctrl" @click="onToggleWatchLater()" :class="(theme==='light' ? 'l-info-ctrl' : '') + (wideScreen ? ' wide-info-ctrl' : '')">
           <text class="info-ctrl-text" :class="theme==='light' ? 'l-info-ctrl-text' : ''">{{ isWatchLater(play.session.bvid) ? '移出稍后再看' : '加入稍后再看' }}</text>
         </div>
-        <div class="info-ctrl" @click="openChapters" :class="theme==='light' ? 'l-info-ctrl' : ''">
+        <div class="info-ctrl" @click="openChapters" :class="(theme==='light' ? 'l-info-ctrl' : '') + (wideScreen ? ' wide-info-ctrl' : '')">
           <text class="info-ctrl-text" :class="theme==='light' ? 'l-info-ctrl-text' : ''">播放工具 / 选集</text>
         </div>
-        <div class="info-ctrl" @click="openMore" :class="theme==='light' ? 'l-info-ctrl' : ''"><text class="info-ctrl-text" :class="theme==='light' ? 'l-info-ctrl-text' : ''">更多选项 · 简介 / 相关</text></div>
+        <div class="info-ctrl" @click="openMore" :class="(theme==='light' ? 'l-info-ctrl' : '') + (wideScreen ? ' wide-info-ctrl' : '')"><text class="info-ctrl-text" :class="theme==='light' ? 'l-info-ctrl-text' : ''">更多选项 · 简介 / 相关</text></div>
         <text class="info-state" :class="theme==='light' ? 'l-info-state' : ''">{{ play.note }}</text>
-        <text class="info-hint" :class="theme==='light' ? 'l-info-hint' : ''">{{ play.session.live ? '直播不支持定位/回看' : '左侧：暂停/开始 · ±' + seekStepSec + 's' }}</text>
+        <text class="info-hint" :class="theme==='light' ? 'l-info-hint' : ''">{{ play.session.live ? '直播不支持定位/回看' : '左侧可暂停或拖动进度条' }}</text>
       </scroller>
     </div>
 
@@ -509,10 +512,10 @@
         </template>
       </scroller>
     </div>
-    <div v-if="mode === 'article' && !commentsOpen" class="info-col" :class="theme==='light' ? 'l-info-col' : ''">
+    <div v-if="mode === 'article' && !commentsOpen" class="info-col" :class="(theme==='light' ? 'l-info-col' : '') + (wideScreen ? ' wide-info-col' : '')">
       <text class="info-title" :class="theme==='light' ? 'l-info-title' : ''">{{ article.title }}</text>
       <text class="info-up" :class="theme==='light' ? 'l-info-up' : ''">{{ article.author }}{{ article.words ? ' · ' + article.words + ' 字' : '' }}</text>
-      <div class="info-ctrl" @click="openComments" :class="theme==='light' ? 'l-info-ctrl' : ''">
+      <div class="info-ctrl" @click="openComments" :class="(theme==='light' ? 'l-info-ctrl' : '') + (wideScreen ? ' wide-info-ctrl' : '')">
         <text class="info-ctrl-text" :class="theme==='light' ? 'l-info-ctrl-text' : ''">评论区{{ replyCount ? ' · ' + replyCount : '' }}</text>
       </div>
       <div class="info-spacer"></div>
@@ -523,6 +526,13 @@
 </template>
 
 <script>
+import homeIcon from '../../assets/icons/home.png';
+import rankingIcon from '../../assets/icons/ranking.png';
+import classIcon from '../../assets/icons/class.png';
+import relationIcon from '../../assets/icons/relation.png';
+import likeIcon from '../../assets/icons/like.png';
+import coinIcon from '../../assets/icons/coin.png';
+import collectIcon from '../../assets/icons/collect.png';
 import {
   fetchRecommended,
   fetchPopular,
@@ -533,7 +543,7 @@ import {
   formatDuration,
   formatCount
 } from '../../services/feed.js';
-import { pageInsetsForScreen } from '../../services/screen.js';
+import { pageInsetsForScreen, videoLetterboxMasks } from '../../services/screen.js';
 import { nextPlaybackItem } from '../../services/playback_policy.js';
 import { touchX, draggedRatio } from '../../services/progress.js';
 import { fetchAccountStats, fetchFavoriteFolders, fetchFavoriteVideos, fetchFavoriteStates, changeFavorite } from '../../services/bili/account.js';
@@ -550,7 +560,7 @@ import { loadAccounts, rememberAccount, activateAccount, forgetAccount, confirma
 import { loadOffline, saveOffline, loadDownloads, saveDownloads, downloadMeta, downloadLabel, removeOffline } from '../../services/offline.js';
 import { resolveVideoUrl } from '../../services/play_session.js';
 import { favoriteFolders, favoriteVideos, relatedVideos, recentSearches, rememberSearch, clearSearches } from '../../services/library_extra.js';
-import { tripleVideo, likeVideo, coinVideo } from '../../services/bili/social.js';
+import { tripleVideo, likeVideo, coinVideo, fetchLikeState } from '../../services/bili/social.js';
 import { fetchVideoTags, fetchVideoOnline } from '../../services/bili/video.js';
 import { APP_VERSION, fetchLatestRelease, isNewer } from '../../services/update.js';
 import { fetchDynamicFeed } from '../../services/bili/dynamic.js';
@@ -593,6 +603,7 @@ const TABS = [
   { id: 'rcmd', label: '推荐' },
   { id: 'hot', label: '热门' },
   { id: 'search', label: '搜索' },
+  { id: 'dynamic', label: '动态' },
   { id: 'mine', label: '我的' }
 ];
 
@@ -665,6 +676,7 @@ export default {
   data() {
     return {
       pageInsets: { marginLeft: '0px', marginTop: '0px' },
+      wideScreen: false,
       tabs: TABS,
       searchTypes: SEARCH_TYPES_UI,
       tab: 'rcmd',
@@ -710,6 +722,7 @@ export default {
       favoriteBusy: false,
       favoriteNote: '',
       favoritePicker: false,
+      favoriteReturnTo: 'tools',
       favoriteChoices: [],
       progressSteps: Array.from({ length: 20 }, (_, i) => i),
       progressDrag: null,
@@ -729,6 +742,7 @@ export default {
       profileStatus: '',
       qr: { state: 'idle', rows: [], size: 0, seconds: 180, message: '准备中…', key: '' },
       qrMode: 'tv',
+      icons: { home: homeIcon, ranking: rankingIcon, class: classIcon, relation: relationIcon, like: likeIcon, coin: coinIcon, collect: collectIcon },
       updateInfo: null, updateNote: '', updateChecking: false, theme: 'dark', dynamicItems: [], dynamicOffset: '', dynamicMore: true, dynamicLoading: false, dynamicNote: '',
       // 评论（评论覆盖面板：scroller 滑动 + 行内子楼）
       replies: [],
@@ -744,7 +758,7 @@ export default {
     };
   },
   computed: {
-    browseTitle(){return this.tab==='rcmd'?'发现 · 推荐':this.tab==='hot'?'正在热门':this.tab==='search'?'搜索与探索':this.mineView==='favorites'?'收藏空间':this.mineView==='downloads'?'离线空间':'我的空间';},
+    browseTitle(){return this.tab==='rcmd'?'发现 · 推荐':this.tab==='hot'?'正在热门':this.tab==='search'?'搜索与探索':this.tab==='dynamic'?'关注动态':this.mineView==='favorites'?'收藏空间':this.mineView==='downloads'?'离线空间':'我的空间';},
     progressRatio() {
       if (this.progressDrag) return this.progressDrag.ratio;
       const s = this.play.session;
@@ -772,6 +786,13 @@ export default {
     },
     holeVisible() {
       return this.mode === 'play' && (this.play.state === 'playing' || this.play.state === 'paused');
+    },
+    videoMasks() {
+      if (!this.holeVisible || this.commentsOpen || this.chaptersOpen || !this.play.session) return [];
+      const s = this.play.session;
+      return videoLetterboxMasks(s.outWidth, s.outHeight, this.wideScreen).map((r) => ({
+        left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px'
+      }));
     },
     idleText() {
       if (this.play.state === 'loading') return '取流中…';
@@ -848,7 +869,12 @@ export default {
     // 关键顺序：先恢复登录 Cookie（loadLocal），其末尾才发起首屏加载 ——
     // 否则首屏 rcmd 会以匿名身份发出，拿到的是默认推荐而非账号个性化推荐
     const device = await player.info();
-    if (device && device.ok) this.pageInsets = pageInsetsForScreen(device.screenWidth, device.screenHeight);
+    if (device && device.ok) {
+      this.wideScreen = Number(device.screenWidth) === 960 && Number(device.screenHeight) === 266;
+      this.pageInsets = this.wideScreen
+        ? { marginLeft: '0px', marginTop: '0px', width: '960px', height: '266px' }
+        : pageInsetsForScreen(device.screenWidth, device.screenHeight);
+    }
     await this.loadLocal();
   },
   methods: {
@@ -1081,6 +1107,10 @@ export default {
       this.historyClearArmed = false;
       this.statusText = '';
       if (id === 'mine') { await this.refreshCloud(); return; }
+      if (id === 'dynamic') {
+        if (this.netMode !== 'account') { this.dynamicNote = '关注动态需要账号模式登录'; return; }
+        await this.refreshDynamic(); return;
+      }
       if(this.netMode==='offline'){this.statusText='离线模式：请在我的 → 离线视频中播放';return;}
       if (id === 'search' && !this.keyword) return; // 空态显示"输入关键词"，不发请求
       const list =
@@ -1795,6 +1825,7 @@ export default {
       if (this.netMode === 'offline' && !r.session.live) await saveLocalHistory(r.session, 0);
       this.replyCtx = { oid: r.session.aid || 0, type: 1 };
       if(this.netMode!=='offline')this.loadReplies(r.session.aid || 0, 1); // 评论首屏（不阻塞播放；无 aid 内部直接返回）
+      this.refreshLikeState(r.session, myGen).catch(() => {});
       this.startPoll(myGen);
       logWarn('[bili] play start ' + r.session.bvid + ' qn=' + r.session.qn + ' dur=' + r.session.durationMs + 'ms');
     },
@@ -1811,14 +1842,19 @@ export default {
         this.accountNote = '账号统计加载失败，请重试';
       }
     },
-    async openFavoritePicker() {
+    async openFavoritePicker(origin) {
       const session = this.play.session;
-      if (!this.profile || !session || !(session.aid > 0)) {
-        this.play.note = '请先在「我的」扫码登录';
+      if (!this.profile || this.netMode !== 'account') {
+        this.socialNote = '请先在账号模式登录后收藏';
+        return;
+      }
+      if (!session || session.live || !(session.aid > 0)) {
+        this.socialNote = '当前视频信息尚未就绪，无法收藏';
         return;
       }
       const gen = this.gen;
       const mid = this.profile.mid;
+      this.favoriteReturnTo = origin === 'playback' ? 'playback' : 'tools';
       this.favoritePicker = true;
       this.favoriteChoices = [];
       this.favoriteNote = '加载收藏夹…';
@@ -1831,21 +1867,30 @@ export default {
         if (this.gen === gen) this.favoriteNote = '收藏夹加载失败，请返回后重试';
       }
     },
+    backFavoritePicker() {
+      this.favoritePicker = false;
+      if (this.favoriteReturnTo === 'playback') this.closeChapters();
+    },
     async onChangeFavorite(folder) {
       if (this._favoriteSaving || !this.profile) return;
       const session = this.play.session;
       const gen = this.gen;
+      const mid = String(this.profile.mid);
       const selected = !folder.selected;
       this._favoriteSaving = true;
       this.favoriteNote = '保存中…';
       try {
-        const stored = await loadSession();
-        if (this.gen !== gen) return;
-        const r = await changeFavorite(this.client, session.aid, folder.id, selected, stored.login && stored.login.bili_jct);
-        if (this.gen !== gen) return;
+        const login = this.session && this.session.login;
+        if (this.gen !== gen || this.netMode !== 'account' || !this.profile || String(this.profile.mid) !== mid || !login || String(login.mid || login.DedeUserID || '') !== mid) return;
+        const r = await changeFavorite(this.client, session.aid, folder.id, selected, login.bili_jct);
+        if (this.gen !== gen || this.netMode !== 'account' || !this.profile || String(this.profile.mid) !== mid) return;
         if (r.ok) {
           folder.selected = selected;
           this.favoriteNote = selected ? '已收藏到「' + folder.title + '」' : '已取消收藏';
+          if (this.favoritePicker && this.favoriteReturnTo === 'playback') {
+            this.socialNote = this.favoriteNote;
+            this.backFavoritePicker();
+          }
         } else this.favoriteNote = describeListError(r);
       } catch (e) {
         if (this.gen === gen) this.favoriteNote = '保存失败，请重试';
@@ -1948,6 +1993,7 @@ export default {
     },
     closeChapters() {
       this.chaptersOpen = false;
+      this.favoritePicker = false;
       player.resumeRender().catch(() => {});
     },
     async onSelectPage(page) {
@@ -2281,17 +2327,34 @@ export default {
       }catch(e){this.tripleDone=Object.assign({},this.tripleDone,{[key]:'uncertain'});this.socialNote='网络异常，结果未确认；请先在B站检查状态，勿重复投币';}finally{this.tripleBusy=false;}
     },
     /* 独立点赞 / 投币（右栏三个按钮拆分；收藏复用 openFavoritePicker） */
+    async refreshLikeState(it, gen){
+      const login=this.session&&this.session.login;
+      if(this.netMode!=='account'||!login||!it||it.live||!(it.aid>0))return;
+      const account=String(login.mid||login.DedeUserID||''),key=account+':'+it.bvid;
+      const version=this._likeVersion||0;
+      const state=await fetchLikeState(this.client,it.aid);
+      if(state.ok&&!this.likeBusy&&(this._likeVersion||0)===version&&gen===this.gen&&this.netMode==='account'&&this.session.login&&account===String(this.session.login.mid||this.session.login.DedeUserID||''))
+        this.likeDone=Object.assign({},this.likeDone,{[key]:state.liked});
+    },
     async onLikeVideo(){
       if(this.likeBusy)return;
       const it=this.play.session,gen=this.gen,login=this.session&&this.session.login;
       if(this.netMode!=='account'||!login||!login.bili_jct){this.socialNote='点赞需要登录，访客/离线不可用';return;}
       if(!it||it.live||!(it.aid>0)){this.socialNote='当前视频不支持点赞';return;}
       const account=String(login.mid||login.DedeUserID||''),key=account+':'+it.bvid;
-      if(this.likeDone[key]){this.socialNote='本次已点赞，避免重复操作';return;}
-      this.likeBusy=true;this.socialNote='点赞提交中…';
-      try{const r=await likeVideo(this.client,it.aid,login.bili_jct,it.bvid,true);if(gen!==this.gen||this.netMode!=='account'||!this.session.login||account!==String(this.session.login.mid||this.session.login.DedeUserID||''))return;
-        if(r.ok){this.likeDone=Object.assign({},this.likeDone,{[key]:true});this.socialNote=r.already?'已点赞过':'点赞成功';}
-        else {this.socialNote=r.message||'点赞结果未确认，请先在B站核对';}
+      this._likeVersion=(this._likeVersion||0)+1;
+      this.likeBusy=true;this.socialNote='正在检查点赞状态…';
+      try{
+        const state=await fetchLikeState(this.client,it.aid);
+        if(gen!==this.gen||this.netMode!=='account'||!this.session.login||account!==String(this.session.login.mid||this.session.login.DedeUserID||''))return;
+        if(!state.ok){this.socialNote=state.message||'无法获取点赞状态，请重试';return;}
+        this.likeDone=Object.assign({},this.likeDone,{[key]:state.liked});
+        const desired=!state.liked;
+        this.socialNote=desired?'点赞提交中…':'取消点赞中…';
+        const r=await likeVideo(this.client,it.aid,login.bili_jct,it.bvid,desired);
+        if(gen!==this.gen||this.netMode!=='account'||!this.session.login||account!==String(this.session.login.mid||this.session.login.DedeUserID||''))return;
+        if(r.ok){this.likeDone=Object.assign({},this.likeDone,{[key]:r.liked});this.socialNote=r.already?'已点赞':r.liked?'点赞成功':'已取消点赞';}
+        else this.socialNote=r.message||'操作结果未确认，请重试';
       }catch(e){this.socialNote='网络异常，点赞结果未确认';}finally{this.likeBusy=false;}
     },
     async onCoinVideo(){
@@ -2310,10 +2373,11 @@ export default {
     },
     /* 收藏：进入收藏夹选择器（复用播放工具面板里的 favoritePicker） */
     async onFavoriteVideo(){
-      if(!this.profile){this.play.note='请先在「我的」扫码登录';return;}
+      if(!this.profile || this.netMode!=='account'){this.socialNote='请先在账号模式登录后收藏';return;}
+      if(!this.play.session || this.play.session.live || !(this.play.session.aid>0)){this.socialNote='当前视频信息尚未就绪，无法收藏';return;}
       this.chaptersOpen=true;
       await player.pauseRender().catch(()=>{});
-      await this.openFavoritePicker();
+      await this.openFavoritePicker('playback');
     },
     canExpandComment(it){return String(it.message||'').length>90||String(it.message||'').split('\n').length>3;},
     toggleCommentText(it){this.expandedComments=Object.assign({},this.expandedComments,{[it.rpid]:!this.expandedComments[it.rpid]});},
@@ -2695,9 +2759,14 @@ export default {
       finally{this.updateChecking=false;}
     },
     toggleTheme(){ this.theme = this.theme==='light' ? 'dark' : 'light'; setJson('bili_theme', this.theme); logWarn('[bili] theme=' + this.theme); },
-    async openDynamic(){
-      this.mineView='dynamic'; this.dynamicItems=[]; this.dynamicOffset=''; this.dynamicMore=true; this.dynamicNote='';
+    async refreshDynamic(){
+      if (this.dynamicLoading) return;
+      this.dynamicItems=[]; this.dynamicOffset=''; this.dynamicMore=true; this.dynamicNote='';
       await this.loadMoreDynamic();
+    },
+    async openDynamic(){
+      this.mineView='dynamic';
+      await this.refreshDynamic();
     },
     async loadMoreDynamic(){
       if(this.dynamicLoading||!this.dynamicMore)return;

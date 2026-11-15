@@ -193,7 +193,7 @@ async function main() {
     assert.strictEqual(calls.length, 0);
     const result = await changeFavorite(client, 1, 2, true, 'b'.repeat(32));
     assert.strictEqual(result.code, -101);
-    assert.strictEqual(calls[0].path, '/x/v3/fav/resource/deal');
+    assert.strictEqual(calls[0].path, 'https://api.bilibili.com/x/v3/fav/resource/deal');
     assert.strictEqual(calls[0].form.add_media_ids, '2');
     assert.strictEqual(calls[0].form.del_media_ids, '');
     await changeFavorite(client, 1, 2, false, 'b'.repeat(32));
@@ -231,6 +231,17 @@ async function main() {
     const { pageInsetsForScreen } = await import('../src/services/screen.js');
     assert.deepStrictEqual(pageInsetsForScreen(960, 266), { marginLeft: '80px', marginTop: '6px' });
     assert.deepStrictEqual(pageInsetsForScreen(800, 254), { marginLeft: '0px', marginTop: '0px' });
+  });
+  test('播放信箱遮罩覆盖留白，不遮视频', async () => {
+    const { videoLetterboxMasks } = await import('../src/services/screen.js');
+    assert.deepStrictEqual(videoLetterboxMasks(207, 452, true), [
+      { left: 254, top: 0, width: 452, height: 30 },
+      { left: 254, top: 237, width: 452, height: 29 }
+    ]);
+    const portrait = videoLetterboxMasks(254, 143, false);
+    assert.strictEqual(portrait.length, 2);
+    assert.strictEqual(portrait[0].width + portrait[1].width + 143, 452);
+    assert.deepStrictEqual(videoLetterboxMasks(0, 0, true), []);
   });
   const feedMod = await import('../src/services/feed.js');
   const {

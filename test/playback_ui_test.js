@@ -16,13 +16,16 @@ async function main() {
   let callbacks = [];
   const deps = {
     normalizeLibrary, normalizeLive, touchX, draggedRatio, SEEK_STEP_MS: 20000,
+    homeIcon: '', rankingIcon: '', classIcon: '', relationIcon: '', likeIcon: '', coinIcon: '', collectIcon: '',
     saveHistory: (h) => { saved.push(JSON.parse(JSON.stringify(h))); },
     saveLibrary: () => Promise.resolve(), logWarn: () => {},
     seekBy: () => new Promise((resolve) => { pendingSeek = resolve; }),
     readStatus: () => new Promise((resolve) => { pendingStatus = resolve; }),
     setInterval: (cb) => { callbacks.push(cb); return callbacks.length; },
     clearInterval: () => {},
-    player: { setVolume: async (v) => ({ ok: true, volume: v }), setZoom: async (v) => ({ ok: true, zoom: v }) }
+    fetchFavoriteStates: async () => ({ ok: true, items: [{ id: 2, title: '测试夹', selected: false }] }),
+    changeFavorite: async () => ({ ok: true }),
+    player: { pauseRender: async () => ({}), resumeRender: async () => ({}), setVolume: async (v) => ({ ok: true, volume: v }), setZoom: async (v) => ({ ok: true, zoom: v }) }
   };
   const component = new Function(...Object.keys(deps), script)(...Object.values(deps));
   const page = Object.assign(component.data(), component.methods, { gen: 1, _intervals: new Set(), makeCtx: () => ({}) });
@@ -85,7 +88,24 @@ async function main() {
   await new Promise((r) => setTimeout(r, 0));
   assert.strictEqual(page.play.positionMs, 27000);
   assert.strictEqual(stopped, false, '过期轮询不能停止新会话定时器');
-  console.log('Playback UI: progress, privacy, seek, controls and poll regressions passed');
+
+  page.netMode = 'account';
+  page.profile = { mid: 42 };
+  page.session = { login: { mid: 42, bili_jct: 'a'.repeat(32) } };
+  page.play.session.aid = 123;
+  await page.onFavoriteVideo();
+  assert.strictEqual(page.favoritePicker, true, '播放页收藏应打开选择器');
+  assert.strictEqual(page.favoriteReturnTo, 'playback');
+  await page.onChangeFavorite(page.favoriteChoices[0]);
+  assert.strictEqual(page.chaptersOpen, false, '播放页收藏成功应返回播放');
+  assert.strictEqual(page.favoritePicker, false);
+  assert.match(page.socialNote, /已收藏/);
+  page.chaptersOpen = true;
+  await page.openFavoritePicker();
+  page.backFavoritePicker();
+  assert.strictEqual(page.chaptersOpen, true, '从工具进入时应返回播放工具');
+  assert.strictEqual(page.favoritePicker, false);
+  console.log('Playback UI: progress, privacy, seek, controls, poll and favorite navigation passed');
 }
 
 main().catch((e) => { console.error(e); process.exitCode = 1; });

@@ -57,7 +57,7 @@ export async function fetchFavoriteStates(client, mid, aid) {
 
 export async function changeFavorite(client, aid, folderId, selected, csrf) {
   if (!(Number(aid) > 0) || !(Number(folderId) > 0) || !/^[0-9a-f]{32}$/i.test(csrf || '')) return invalid();
-  return client.postForm('/x/v3/fav/resource/deal', {
+  return client.postForm('https://api.bilibili.com/x/v3/fav/resource/deal', {
     rid: Number(aid), type: 2, add_media_ids: selected ? String(folderId) : '',
     del_media_ids: selected ? '' : String(folderId), csrf: csrf
   });

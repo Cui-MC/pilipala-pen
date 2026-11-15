@@ -26,6 +26,6 @@ export async function fetchDynamicFeed(client, offset) {
   const r = await client.request('/x/polymer/web-dynamic/v1/feed/all', q);
   if (!r.ok) return r;
   const d = r.data || {};
-  const items = (Array.isArray(d.items) ? d.items : []).map(parseItem).filter(Boolean).slice(0, 20);
+  const items = (Array.isArray(d.items) ? d.items : []).map(parseItem).filter(Boolean);
   return { ok: true, items, offset: String(d.offset || ''), hasMore: !!d.has_more };
 }

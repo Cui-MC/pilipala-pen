@@ -95,6 +95,25 @@ export function playVideoRects(videoWidth, videoHeight) {
   return { logical: logical, physical: physical };
 }
 
+// 在视频实际输出矩形之外覆盖黑色留白，避免透明视频洞透出上一页。
+// outWidth/outHeight 是旋转后的原生尺寸，逻辑方向长宽需互换。
+export function videoLetterboxMasks(outWidth, outHeight, wide) {
+  const height = Math.max(0, Math.min(LOGICAL.height, Math.round(Number(outWidth) || 0)));
+  const width = Math.max(0, Math.min(VIDEO_COL_WIDTH, Math.round(Number(outHeight) || 0)));
+  if (!width || !height) return [];
+  const left = wide ? 254 : BAR_WIDTH;
+  const insetY = wide ? 6 : 0;
+  const totalHeight = wide ? 266 : LOGICAL.height;
+  const x = Math.round((VIDEO_COL_WIDTH - width) / 2);
+  const y = insetY + Math.round((LOGICAL.height - height) / 2);
+  return [
+    { left, top: 0, width: VIDEO_COL_WIDTH, height: y },
+    { left, top: y + height, width: VIDEO_COL_WIDTH, height: totalHeight - y - height },
+    { left, top: y, width: x, height },
+    { left: left + x + width, top: y, width: VIDEO_COL_WIDTH - x - width, height }
+  ].filter((r) => r.width > 0 && r.height > 0);
+}
+
 // 逻辑点 → 物理点（四种 direction 的纯函数；触控/调试对拍用）
 export function logicalToPhysicalPoint(point, direction, logical, physical) {
   const box = logical || LOGICAL;

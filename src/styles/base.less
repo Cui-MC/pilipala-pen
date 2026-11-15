@@ -640,6 +640,9 @@
 }
 /* 评论覆盖面板（626 不透明覆盖播放内容区，左栏控制保留）→ 面板内滑动无视频可闪 */
 .comments-col {
+  position: absolute;
+  left: 174px;
+  top: 0px;
   width: 626px;
   height: 254px;
   flex-direction: column;
@@ -1095,6 +1098,7 @@
 .info-live-tag { font-size: 12px; color: @danger; text-align: left; }
 .info-state { font-size: 11px; color: @text-color-dim; }
 .info-hint { font-size: 10px; color: @text-color-dim; }
+.playback-info-col { position: absolute; left: 626px; top: 0px; }
 .info-scroll { width: 158px; height: 238px; flex-direction: column; }
 .info-intro {
   margin-top: 6px;
@@ -1229,7 +1233,7 @@
 
 
 /* 浅色主题：扁平类（Falcon 样式编译器不支持后代选择器） */
-.page.theme-light, .theme-light { background-color: #F4F4F4; }
+.theme-light { background-color: #F4F4F4; }
 .l-bar { background-color: #FFFFFF; }
 .l-brand { color: #1A1A1A; }
 .l-tab { background-color: #FFFFFF; }
@@ -1299,3 +1303,25 @@
 .l-progress-cell { background-color: #D6D6D6; }
 .l-progress-cell-on { background-color: #0067C0; }
 .l-info-live-tag { color: #C42B1C; }
+
+/* X7：保持视频物理中心位置，扩展两侧栏与浏览内容。 */
+.wide-bar { width: 254px; height: 266px; }
+.wide-tab { width: 238px; }
+.wide-content { width: 706px; height: 266px; }
+.wide-browse-head { width: 706px; }
+.wide-list { width: 706px; height: 234px; }
+.wide-vrow { width: 690px; }
+.wide-mine-row { width: 690px; }
+.wide-dyn-row { width: 690px; }
+.wide-searchbar { width: 690px; }
+.wide-more-row { width: 690px; }
+.wide-more-half { width: 337px; }
+.wide-play-col { margin-top: 6px; }
+.video-letterbox-mask { position: absolute; background-color: #000000; }
+.wide-info-col { width: 254px; height: 266px; }
+.wide-playback-info { left: 706px; }
+.wide-info-scroll { width: 238px; height: 250px; }
+.wide-info-ctrl { width: 238px; }
+.wide-social-row { width: 238px; }
+.wide-comments-col { width: 706px; height: 266px; left: 254px; }
+.wide-comments-head { width: 690px; }
