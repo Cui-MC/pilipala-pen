@@ -191,7 +191,7 @@
         <div class="mine-row" @click="checkUpdate" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">检查更新</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">v{{ appVersion }}{{ updateNote ? ' · ' + updateNote : '' }}</text></div>
         <div class="mine-row" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')">
           <text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">劈里啪啦</text>
-          <text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">v1.0.1 · {{ profile ? '已登录' : '匿名' }}</text>
+          <text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">v{{ appVersion }} · {{ profile ? '已登录' : '匿名' }}</text>
         </div>
       </scroller>
 
