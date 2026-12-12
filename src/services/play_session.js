@@ -326,6 +326,7 @@ export async function openVideo(ctx, item) {
       title: rs.title || item.title || '',
       description: rs.description||item.description||'', stat:rs.stat||{},
       up: rs.up||item.up || '',
+      mid: Number(item.mid) || 0,
       cover: item.cover || '',
       qn: rs.qn,
       aid: rs.aid || 0, /* 评论 oid（直播 = 0 → 评论不可用） */

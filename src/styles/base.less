@@ -1325,3 +1325,229 @@
 .wide-social-row { width: 238px; }
 .wide-comments-col { width: 706px; height: 266px; left: 254px; }
 .wide-comments-head { width: 690px; }
+
+/* ============================================================
+ * v1.1 视觉升级：午夜蓝黑三级表面、统一圆角与触控尺寸。
+ * 只使用扁平类与基础盒模型属性，避免 Falcon 不支持的阴影/滤镜/渐变。
+ * 本块在文件末尾，按类覆盖上面的旧值；宽屏高度在此同步。
+ * ============================================================ */
+
+/* 顶部品牌区：粉色品牌点 + 白色字标 */
+.brand-row { height: 30px; margin-bottom: 4px; flex-direction: row; align-items: center; }
+.brand-mark {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background-color: #FB7299;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+.brand-mark-text { font-size: 11px; color: #FFFFFF; text-align: center; }
+.brand { height: 28px; margin-left: 8px; font-size: 16px; color: @text-color; }
+
+/* 侧栏选项：选中项左侧强调条 */
+.tab { height: 36px; margin-top: 4px; border-radius: 10px; padding-left: 10px; border-left-width: 0px; }
+.tab-on { border-left-width: 3px; border-left-color: @accent; padding-left: 7px; }
+.tab-text { font-size: 14px; }
+.bar-status { margin-top: 6px; }
+
+/* 内容头：标题条 + 账号模式胶囊 */
+.browse-head { height: 34px; padding-left: 12px; padding-right: 12px; }
+.head-title { flex-direction: row; align-items: center; height: 34px; }
+.head-mark { width: 3px; height: 16px; border-radius: 2px; margin-right: 8px; background-color: @accent; }
+.browse-title { font-size: 16px; }
+.mode-pill {
+  height: 20px;
+  border-radius: 10px;
+  background-color: @accent-dim;
+  padding-left: 8px;
+  padding-right: 8px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+.mode-pill-text { font-size: 10px; color: @accent; text-align: center; }
+
+/* 列表卡片：更大的缩略图与更松的间距 */
+.list { height: 220px; }
+.vrow {
+  height: 68px;
+  margin-top: 5px;
+  border-radius: 10px;
+  padding-left: 8px;
+  padding-right: 8px;
+  border-bottom-width: 1px;
+  border-bottom-color: @card-border-color;
+}
+.thumb { width: 100px; height: 56px; border-radius: 6px; }
+.vmeta { margin-top: 5px; font-size: 11px; }
+.queue-action { width: 58px; height: 40px; }
+.queue-text { font-size: 11px; }
+.more-row { margin-top: 4px; }
+.more-half { height: 30px; border-radius: 8px; }
+
+/* 搜索：圆角输入框与分段控件 */
+.searchbar { height: 40px; border-radius: 10px; }
+.search-btn { height: 30px; border-radius: 8px; }
+.stype-row { height: 30px; margin-bottom: 4px; }
+.stype { height: 28px; border-radius: 8px; }
+.recent-chip { border-radius: 8px; padding-left: 8px; padding-right: 8px; }
+
+/* 我的：头像资料卡 */
+.mine-head {
+  width: 610px;
+  margin-left: 8px;
+  margin-top: 6px;
+  padding: 8px;
+  border-radius: 10px;
+  background-color: @card-background-color;
+  border-bottom-width: 1px;
+  border-bottom-color: @card-border-color;
+  flex-direction: row;
+  align-items: center;
+}
+.mine-row { height: 40px; margin-top: 4px; border-radius: 10px; }
+.mine-secrow { padding-left: 10px; padding-top: 8px; padding-bottom: 2px; }
+
+/* 播放控制：进度条更细 */
+.ctrl { height: 34px; border-radius: 8px; }
+.bar-time { font-size: 17px; }
+.progress-track { height: 16px; }
+.progress-cell { height: 8px; border-radius: 4px; }
+.bar-state { margin-top: 4px; }
+
+/* 播放信息列 */
+.info-ctrl { height: 30px; border-radius: 8px; }
+.social-btn { border-radius: 8px; }
+.info-intro { color: @text-color-dim; }
+.info-intro-more { color: @accent; }
+.info-social-note { color: @text-color-dim; }
+
+/* 评论与扫码 */
+.reply-item { border-radius: 8px; }
+.reply-children { border-radius: 6px; }
+.reply-write { height: 26px; border-radius: 13px; }
+.qr-box { border-radius: 8px; }
+.qr-btn { border-radius: 8px; }
+
+/* 关注动态 */
+.dyn-row { border-radius: 10px; margin-top: 4px; padding: 8px; }
+.dyn-video { height: 62px; }
+
+/* 浅色主题：冷灰表面 + 更清晰的文字层级（全部扁平类） */
+.theme-light { background-color: #F4F6FA; }
+.l-bar { background-color: #FFFFFF; }
+.l-brand { color: #15181E; }
+.l-tab { background-color: #FFFFFF; padding-left: 10px; }
+.l-tab-on { background-color: #E3EEFC; border-left-color: #0B72E7; padding-left: 7px; }
+.l-tab-text { color: #5B6472; }
+.l-tab-text-on { color: #0B5FC0; }
+.l-ctrl { background-color: #EEF1F6; }
+.l-ctrl-main { background-color: #E3EEFC; }
+.l-ctrl-text { color: #15181E; }
+.l-bar-time { color: #15181E; }
+.l-bar-state, .l-bar-status { color: #5B6472; }
+.l-browse-head { background-color: #F4F6FA; }
+.l-browse-title { color: #15181E; }
+.l-head-mark { background-color: #0B72E7; }
+.l-mode-pill { background-color: #E3EEFC; }
+.l-mode-pill-text { color: #0B5FC0; }
+.l-vrow { background-color: #FFFFFF; border-bottom-color: #E6E9F0; }
+.l-vtitle { color: #15181E; }
+.l-vmeta { color: #5B6472; }
+.l-queue-text { color: #5B6472; }
+.l-more-half { background-color: #FFFFFF; }
+.l-more-text { color: #0B72E7; }
+.l-searchbar { background-color: #FFFFFF; border-bottom-color: #E6E9F0; }
+.l-search-kw { color: #15181E; }
+.l-search-btn { background-color: #0B72E7; }
+.l-search-btn-text { color: #FFFFFF; }
+.l-stype { background-color: #EEF1F6; }
+.l-stype-on { background-color: #E3EEFC; }
+.l-stype-text { color: #5B6472; }
+.l-stype-text-on { color: #0B5FC0; }
+.l-recent-chip { background-color: #FFFFFF; }
+.l-recent-text { color: #5B6472; }
+.l-mine-head { background-color: #FFFFFF; border-bottom-color: #E6E9F0; }
+.l-mine-row { background-color: #FFFFFF; border-bottom-color: #E6E9F0; }
+.l-mine-label { color: #15181E; }
+.l-mine-value, .l-mine-notice { color: #5B6472; }
+.l-mine-sec { color: #0B72E7; }
+.l-mine-name { color: #15181E; }
+.l-mine-id { color: #5B6472; }
+.l-info-col { background-color: #FFFFFF; }
+.l-info-title { color: #15181E; }
+.l-info-up, .l-info-state, .l-info-hint { color: #5B6472; }
+.l-info-intro, .l-info-social-note { color: #5B6472; }
+.l-info-intro-more { color: #0B72E7; }
+.l-info-ctrl { background-color: #EEF1F6; }
+.l-info-ctrl-text { color: #15181E; }
+.l-social-btn { background-color: #EEF1F6; }
+.l-social-btn-text { color: #15181E; }
+.l-social-btn-done { background-color: #E3EEFC; }
+.l-comments-col { background-color: #F4F6FA; }
+.l-comments-head { border-bottom-color: #E6E9F0; }
+.l-comments-title { color: #15181E; }
+.l-reply-write { background-color: #E3EEFC; }
+.l-reply-write-text { color: #0B5FC0; }
+.l-reply-item, .l-reply-children { background-color: #FFFFFF; border-left-color: #E6E9F0; }
+.l-reply-msg, .l-reply-msg-full, .l-detail-description { color: #15181E; }
+.l-reply-name, .l-reply-more-text { color: #0B72E7; }
+.l-reply-meta, .l-reply-status, .l-reply-sub-status { color: #5B6472; }
+.l-art-title { color: #15181E; }
+.l-art-author, .l-art-end { color: #5B6472; }
+.l-art-p { color: #15181E; }
+.l-qr-state { color: #15181E; }
+.l-qr-hint { color: #5B6472; }
+.l-qr-btn { background-color: #EEF1F6; }
+.l-dyn-row { background-color: #FFFFFF; border-bottom-color: #E6E9F0; }
+.l-dyn-text { color: #15181E; }
+.l-dyn-name { color: #0B72E7; }
+.l-dyn-time { color: #5B6472; }
+.l-avatar-fallback { background-color: #E6E9F0; }
+.l-avatar-text { color: #15181E; }
+.l-empty-text { color: #5B6472; }
+.l-progress-cell { background-color: #DCE2EA; }
+.l-progress-cell-on { background-color: #0B72E7; }
+.l-info-live-tag { color: #C42B1C; }
+
+/* 宽屏同步：内容头 +4px，列表相应 -2px，总数仍为 266 */
+.wide-browse-head { height: 34px; }
+.wide-list { height: 232px; }
+
+/* ---------- UP 主页（v1.2） ---------- */
+.vmeta-row { flex-direction: row; align-items: center; margin-top: 4px; }
+.vmeta-inline { margin-top: 0; }
+.vup { font-size: 12px; color: #9CCFFF; max-width: 220px; lines: 1; text-overflow: ellipsis; }
+.l-vup { color: #0067C0; }
+.info-up-link { color: #9CCFFF; }
+.l-info-up-link { color: #0067C0; }
+.space-back { height: 26px; flex-direction: row; align-items: center; padding-left: 12px; }
+.space-back-text { font-size: 12px; color: #9CCFFF; }
+.l-space-back-text { color: #0067C0; }
+.space-hero { flex-direction: row; align-items: center; margin-left: 8px; margin-right: 8px; margin-bottom: 6px; padding: 10px 12px; border-radius: 10px; background-color: #181C23; }
+.l-space-hero { background-color: #FFFFFF; }
+.space-avatar { width: 52px; height: 52px; border-radius: 26px; margin-right: 10px; background-color: #33333A; }
+.space-avatar-fallback { align-items: center; justify-content: center; }
+.l-space-avatar-fallback { background-color: #E8ECF2; }
+.space-avatar-text { font-size: 22px; color: #FFFFFF; }
+.l-space-avatar-text { color: #3A414C; }
+.space-body { flex: 1; flex-direction: column; }
+.space-name-row { flex-direction: row; align-items: center; }
+.space-name { font-size: 14px; font-weight: bold; color: #FFFFFF; max-width: 320px; lines: 1; text-overflow: ellipsis; }
+.l-space-name { color: #1A1D22; }
+.space-level { font-size: 9px; color: #9CCFFF; background-color: #1D2A3A; border-radius: 4px; padding: 1px 5px; margin-left: 6px; }
+.l-space-level { color: #0067C0; background-color: #D8EAF9; }
+.space-sign { font-size: 11px; color: #A8ACB4; margin-top: 3px; lines: 1; text-overflow: ellipsis; }
+.l-space-sign { color: #6B7078; }
+.space-stats { flex-direction: row; margin-top: 5px; }
+.space-stat { font-size: 10px; color: #8F949C; margin-right: 12px; }
+.l-space-stat { color: #6B7078; }
+.space-loading { height: 48px; align-items: center; justify-content: center; }
+.space-loading-text { font-size: 12px; color: #8F949C; }
+.l-space-loading-text { color: #6B7078; }
+
+/* 可点击 UP 名：Falcon 的 text 不参与命中测试，包一层 div 承接点击（v1.2.1） */
+.vup-hit { height: 15px; flex-shrink: 0; }
+.info-up-hit { height: 18px; }

@@ -90,6 +90,7 @@ export function normalizeVideo(raw, source) {
     title: typeof raw.title === 'string' && raw.title ? raw.title : '未命名',
     cover: normalizeCover(raw.pic || raw.cover || ''),
     up: typeof owner.name === 'string' && owner.name ? owner.name : '',
+    mid: Math.floor(Number(owner.mid) || 0),
     durationSec: isFinite(dur) && dur > 0 ? Math.floor(dur) : 0,
     view: Number(stat.view) || 0,
     source: source || ''
@@ -113,6 +114,7 @@ export function normalizeSearch(raw) {
     title: stripHtml(raw.title) || '未命名',
     cover: normalizeCover(raw.pic || raw.cover || ''),
     up: stripHtml(raw.author) || '',
+    mid: Math.floor(Number(raw.mid) || 0),
     durationSec: parseDuration(raw.duration),
     view: Number(raw.play) || 0,
     source: 'search'

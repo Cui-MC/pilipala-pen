@@ -6,7 +6,21 @@
 
 ## 界面
 
-真机 有道 X7 实拍（v1.0.1）：
+真机 有道 X7 实拍（v1.0.2，深色主题；X7 为 480×960 竖屏，Falcon 画布 800×254 旋转显示）：
+
+| 首页（深色） | 我的 |
+| --- | --- |
+| ![首页](docs/screenshots/1.0.2/01-首页-深色.png) | ![我的](docs/screenshots/1.0.2/02-我的-深色.png) |
+
+| 关注动态 | UP 主页 |
+| --- | --- |
+| ![关注动态](docs/screenshots/1.0.2/03-动态-深色.png) | ![UP 主页](docs/screenshots/1.0.2/06-UP空间-深色.png) |
+
+| 播放 | |
+| --- | --- |
+| ![播放](docs/screenshots/1.0.2/04-播放-深色.png) | |
+
+v1.0.1 旧版实拍（视觉更新前的浅色主题等）：
 
 | 首页（深色） | 我的 |
 | --- | --- |
@@ -33,12 +47,13 @@
 - **图文**：专栏正文以文字与图片混排阅读。
 - **互动**：TV 扫码 / 网页扫码 / 密码 / 短信 / 导入 Cookie 登录；点赞、投币、收藏；评论与楼中楼回复；相关推荐、视频简介、标签与在线人数。
 - **动态与头像**：关注动态列表、UP 头像与账号头像。
+- **UP 主页**：点视频卡片上的 UP 名（或播放页的 UP 名）进入；展示头像、昵称、签名、粉丝/关注/投稿数与投稿列表（分页加载），返回回到原列表。该接口风控较严：未登录（访客模式）时 B 站可能返回 `-352`，账号模式下正常。
 - **外观**：亮色 / 暗色主题切换。
 - **账号**：独立账号管理页，多账号切换、登录态检查与恢复。
 - **资料库**：播放历史、稍后再看、收藏夹，支持与账号同步（只增不删）。
 - **三种模式**：账号模式、访客模式（不携带登录态、不上报历史）、离线模式（禁止联网，只播放已缓存内容）。
 - **离线下载**：视频可缓存到本地，带进度与空间管理，删除/取消均需确认。
-- **界面**：紧凑 Fluent 风格，支持亮色 / 暗色主题，适配 800×254 逻辑分辨率。
+- **界面**：紧凑 Fluent 风格，深色为午夜蓝夜色、浅色为浅灰底白卡；粉色品牌标与左侧强调条，支持亮色 / 暗色主题，适配 800×254 逻辑分辨率（X7 960×266 宽屏另排）。
 
 ## 设备与限制
 
@@ -66,10 +81,24 @@ adb shell miniapp_cli start 8002026091900004 index
 
 ## 从源码构建
 
-前置：Node.js 18+、Python 3、Zig，以及有道小程序的打包器 `aiot-vue-cli`。打包器与设备工具链不在仓库内，需要自行准备。
+前置：Node.js **18.x**（不要用 24+：`aiot-vue-cli` 依赖链里的 `spdy` 会调用已被移除的 `process.binding('http_parser')`，启动即报 `No such module: http_parser`）、Python 3、Zig，以及有道小程序的打包器 `aiot-vue-cli`。
+
+构建脚本按相邻目录布局找工具链：`../env/node_modules/node/bin/node.exe`（Node 18）与 `../env/node_modules/aiot-vue-cli`（打包器）。首次准备（Windows / pnpm）：
 
 ```bash
-npm test                  # 逻辑 / 接口 / 几何回归
+mkdir -p ../env && cd ../env
+printf '{\n  "name": "pilipala-pen-env",\n  "private": true\n}\n' > package.json
+pnpm add aiot-vue-cli@1.0.32
+pnpm add node-win-x64@18.20.8
+mkdir -p node_modules/node/bin && cp node_modules/node-win-x64/bin/node.exe node_modules/node/bin/node.exe
+```
+
+回到项目目录：
+
+```bash
+npm run build       # -q 预编译 -p 打包，产物 8002026091900004.<版本>.amr
+npm run build:dev   # 不预编译、不打包，便于本地排查
+npm test            # 逻辑 / 接口 / 几何回归
 node test/qr_login_test.js
 node test/playback_ui_test.js
 ```
@@ -83,6 +112,8 @@ $env:ZIG_EXE = 'C:\path\to\zig.exe'
 ```
 
 `-DrmBackend` 会让 X7 包使用 `native/csrc/drm_backend.h` 的 DRM 后端；不传则使用 `drm_display.h`（自动探测 DRM，X5 回落 fbdev）。打包 AMR 时用 `aiot-vue-cli` 构建，产物形如 `8002026091900004.<版本>.amr`。
+
+> 注意：仓库内 `libs/` 当前存放的是 **X7（aarch64）** 的官方二进制，直接 `npm run build` 得到 X7 包；要出 X5 包需先用 `./native/build.ps1`（armhf）重新生成 `libs/`，或从历史版本恢复 32 位库。X5/X7 两个包的原生库不能混装。
 
 ## 目录
 

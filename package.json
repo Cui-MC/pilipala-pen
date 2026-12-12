@@ -15,11 +15,11 @@
   },
   "single-js-bundle": false,
   "scripts": {
-    "build": "node ../env/node_modules/aiot-vue-cli/src/cli.js -q -p",
-    "build:dev": "node ../env/node_modules/aiot-vue-cli/src/cli.js",
-    "build:prod": "node ../env/node_modules/aiot-vue-cli/src/cli.js -c -q -p",
+    "build": "..\\env\\node_modules\\node\\bin\\node.exe ..\\env\\node_modules\\aiot-vue-cli\\src\\cli.js build -q -p",
+    "build:dev": "..\\env\\node_modules\\node\\bin\\node.exe ..\\env\\node_modules\\aiot-vue-cli\\src\\cli.js build",
+    "build:prod": "..\\env\\node_modules\\node\\bin\\node.exe ..\\env\\node_modules\\aiot-vue-cli\\src\\cli.js build -c -q -p",
     "native": "powershell -NoProfile -ExecutionPolicy Bypass -File native/build.ps1",
-    "test": "node test/run.js",
+    "test": "node --experimental-detect-module test/run.js",
     "icon": "python tools/make_icon_v2.py favicon.ico tools/icon_colors.json && node tools/make_icon_v2.js",
     "deploy": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/deploy.ps1",
     "test:playback": "node test/playback_ui_test.js",
@@ -34,6 +34,7 @@
     "pilipala-pen"
   ],
   "dependencies": {
+    "@noble/hashes": "^1.8.0",
     "falcon-ui": "1.0.3"
   },
   "devDependencies": {

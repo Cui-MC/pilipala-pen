@@ -650,13 +650,37 @@ static JSValue js_cancel_all(JSContext *ctx, JSValueConst this_val, int argc, JS
     return JS_UNDEFINED;
 }
 
+/* randomHex()：从操作系统熵源读取 128 位，不使用 Math.random。 */
+static JSValue js_random_hex(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    unsigned char bytes[16];
+    char hex[33];
+    static const char digits[] = "0123456789abcdef";
+    FILE *f;
+    size_t n, i;
+    (void)this_val; (void)argc; (void)argv;
+    f = fopen("/dev/urandom", "rb");
+    if (!f) return JS_ThrowInternalError(ctx, "secure random unavailable");
+    n = fread(bytes, 1, sizeof(bytes), f);
+    fclose(f);
+    if (n != sizeof(bytes)) return JS_ThrowInternalError(ctx, "secure random read failed");
+    for (i = 0; i < sizeof(bytes); i++) {
+        hex[i * 2] = digits[bytes[i] >> 4];
+        hex[i * 2 + 1] = digits[bytes[i] & 15];
+    }
+    hex[32] = '\0';
+    memset(bytes, 0, sizeof(bytes));
+    return JS_NewString(ctx, hex);
+}
+
 static int httpjson_module_init(JSContext *ctx, JSModuleDef *m) {
     JSValue def = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, def, "randomHex", JS_NewCFunction(ctx, js_random_hex, "randomHex", 0));
     JS_SetPropertyStr(ctx, def, "postSync", JS_NewCFunction(ctx, js_post_sync, "postSync", 5));
     JS_SetPropertyStr(ctx, def, "startPost", JS_NewCFunction(ctx, js_start_post, "startPost", 4));
     JS_SetPropertyStr(ctx, def, "takeResult", JS_NewCFunction(ctx, js_take_result, "takeResult", 1));
     JS_SetPropertyStr(ctx, def, "cancelAll", JS_NewCFunction(ctx, js_cancel_all, "cancelAll", 0));
     JS_SetPropertyStr(ctx, def, "getBinary", JS_NewCFunction(ctx, js_get_binary, "getBinary", 3));
+    JS_SetModuleExport(ctx, m, "randomHex", JS_NewCFunction(ctx, js_random_hex, "randomHex", 0));
     JS_SetModuleExport(ctx, m, "default", def);
     JS_SetModuleExport(ctx, m, "postSync", JS_NewCFunction(ctx, js_post_sync, "postSync", 5));
     JS_SetModuleExport(ctx, m, "startPost", JS_NewCFunction(ctx, js_start_post, "startPost", 4));
@@ -670,6 +694,7 @@ static JSModuleDef *httpjson_module_load(JSContext *ctx, const char *moduleName)
     if (strcmp(moduleName, "httpjson") == 0) {
         JSModuleDef *m = JS_NewCModule(ctx, moduleName, httpjson_module_init);
         if (!m) return NULL;
+        JS_AddModuleExport(ctx, m, "randomHex");
         JS_AddModuleExport(ctx, m, "default");
         JS_AddModuleExport(ctx, m, "postSync");
         JS_AddModuleExport(ctx, m, "startPost");

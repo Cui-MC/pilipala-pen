@@ -1,8 +1,12 @@
 <template>
   <div :class="[mode === 'play' ? 'page page-live' : 'page', theme === 'light' ? 'theme-light' : 'theme-dark']" :style="pageInsets">
+    <template v-if="lockMode === 'unlocked'">
     <!-- 左侧栏：浏览态=选项栏，播放态=播放控制，图文态=详情返回 -->
     <div class="bar" :class="(theme==='light' ? 'l-bar' : '') + (wideScreen ? ' wide-bar' : '')">
-      <text class="brand" :class="theme==='light' ? 'l-brand' : ''">{{ netMode === 'guest' ? '劈里啪啦 · 访客' : netMode === 'offline' ? '劈里啪啦 · 离线' : '劈里啪啦' }}</text>
+      <div class="brand-row">
+        <div class="brand-mark"><text class="brand-mark-text">哔</text></div>
+        <text class="brand" :class="theme==='light' ? 'l-brand' : ''">劈里啪啦</text>
+      </div>
       <template v-if="mode === 'browse'">
         <div
           v-for="t in tabs"
@@ -10,10 +14,10 @@
           :class="(tab === t.id ? 'tab tab-on' : 'tab') + (theme==='light' ? (tab === t.id ? ' l-tab l-tab-on' : ' l-tab') : '') + (wideScreen ? ' wide-tab' : '')"
           @click="selectTab(t.id)"
         >
-          <image v-if="t.id==='rcmd'" class="tab-icon" :width="18" :height="18" :src="icons.home"></image>
-          <image v-else-if="t.id==='hot'" class="tab-icon" :width="18" :height="18" :src="icons.ranking"></image>
-          <image v-else-if="t.id==='search'" class="tab-icon" :width="18" :height="18" :src="icons.class"></image>
-          <image v-else class="tab-icon" :width="18" :height="18" :src="icons.relation"></image>
+          <image v-if="t.id==='rcmd'" class="tab-icon" :width="18" :height="18" resize="contain" :src="theme==='light' ? icons.homeInk : icons.home"></image>
+          <image v-else-if="t.id==='hot'" class="tab-icon" :width="18" :height="18" resize="contain" :src="theme==='light' ? icons.rankingInk : icons.ranking"></image>
+          <image v-else-if="t.id==='search'" class="tab-icon" :width="18" :height="18" resize="contain" :src="theme==='light' ? icons.classInk : icons.class"></image>
+          <image v-else class="tab-icon" :width="18" :height="18" resize="contain" :src="theme==='light' ? icons.relationInk : icons.relation"></image>
           <text :class="(tab === t.id ? 'tab-text tab-text-on' : 'tab-text') + (theme==='light' ? (tab === t.id ? ' l-tab-text l-tab-text-on' : ' l-tab-text') : '')">{{ t.label }}</text>
         </div>
         <text class="bar-status" :class="theme==='light' ? 'l-bar-status' : ''">{{ statusText }}</text>
@@ -44,14 +48,53 @@
 
     <!-- 浏览内容 -->
     <div v-if="mode === 'browse'" class="content" :class="wideScreen ? 'wide-content' : ''">
-      <div v-if="!(tab==='mine' && mineView==='qr')" class="browse-head" :class="(theme==='light' ? 'l-browse-head' : '') + (wideScreen ? ' wide-browse-head' : '')"><text class="browse-title" :class="theme==='light' ? 'l-browse-title' : ''">{{ browseTitle }}</text><text class="browse-badge" :class="theme==='light' ? 'l-browse-badge' : ''">{{ netMode==='offline'?'离线模式':netMode==='guest'?'访客模式':'账号模式' }}</text></div>
+      <div v-if="!(tab==='mine' && mineView==='qr')" class="browse-head" :class="(theme==='light' ? 'l-browse-head' : '') + (wideScreen ? ' wide-browse-head' : '')"><div class="head-title"><div class="head-mark" :class="theme==='light' ? 'l-head-mark' : ''"></div><text class="browse-title" :class="theme==='light' ? 'l-browse-title' : ''">{{ browseTitle }}</text></div><div class="mode-pill" :class="theme==='light' ? 'l-mode-pill' : ''"><text class="mode-pill-text" :class="theme==='light' ? 'l-mode-pill-text' : ''">{{ netMode==='offline'?'离线':netMode==='guest'?'访客':'账号' }}</text></div></div>
       <!-- 推荐 / 热门：视频行 + 底部（刷新 | 加载更多） -->
-      <scroller v-if="tab === 'rcmd' || tab === 'hot'" class="list" :class="wideScreen ? 'wide-list' : ''">
-        <div v-for="it in currentItems" :key="it.bvid" class="vrow" @click="onPlayItem(it)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')">
-          <image class="thumb" :src="netMode === 'offline' ? '' : it.cover" :width="96" :height="54"></image>
+      <!-- UP 主页：资料卡 + 投稿列表（从卡片 UP 名或播放页进入） -->
+      <scroller v-if="space.open" class="list" :class="wideScreen ? 'wide-list' : ''">
+        <div class="space-back" @click="closeSpace" :class="theme==='light' ? 'l-space-back' : ''"><text class="space-back-text" :class="theme==='light' ? 'l-space-back-text' : ''">‹ 返回</text></div>
+        <div v-if="space.user" class="space-hero" :class="theme==='light' ? 'l-space-hero' : ''">
+          <image v-if="space.user.face" class="space-avatar" :src="netMode==='offline' ? '' : space.user.face" :width="52" :height="52" :style="{width:'52px',height:'52px'}"></image>
+          <div v-else class="space-avatar space-avatar-fallback"><text class="space-avatar-text">{{ (space.user.name || '?').charAt(0) }}</text></div>
+          <div class="space-body">
+            <div class="space-name-row">
+              <text class="space-name" :class="theme==='light' ? 'l-space-name' : ''">{{ space.user.name }}</text>
+              <text class="space-level" :class="theme==='light' ? 'l-space-level' : ''">Lv{{ space.user.level }}</text>
+            </div>
+            <text class="space-sign" :class="theme==='light' ? 'l-space-sign' : ''">{{ space.user.sign || '这个人很懒，什么都没写' }}</text>
+            <div class="space-stats">
+              <text class="space-stat" :class="theme==='light' ? 'l-space-stat' : ''">{{ space.user.fans ? formatCount(space.user.fans) : '0' }} 粉丝</text>
+              <text class="space-stat" :class="theme==='light' ? 'l-space-stat' : ''">{{ space.user.following ? formatCount(space.user.following) : '0' }} 关注</text>
+              <text class="space-stat" :class="theme==='light' ? 'l-space-stat' : ''">{{ space.user.archives ? formatCount(space.user.archives) : '0' }} 投稿</text>
+            </div>
+          </div>
+        </div>
+        <div v-else class="space-loading"><text class="space-loading-text" :class="theme==='light' ? 'l-space-loading-text' : ''">{{ space.state === 'loading' ? '用户信息加载中…' : (space.note || '用户信息加载失败') }}</text></div>
+        <div v-for="it in space.videos" :key="'sp' + it.bvid" class="vrow" @click="onPlayItem(it)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')">
+          <image class="thumb" :src="netMode==='offline' ? '' : it.cover" :width="100" :height="56"></image>
           <div class="vinfo">
             <text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ it.title }}</text>
-            <text class="vmeta" :class="theme==='light' ? 'l-vmeta' : ''">{{ vmeta(it) }}</text>
+            <text class="vmeta" :class="theme==='light' ? 'l-vmeta' : ''">{{ spaceVmeta(it) }}</text>
+          </div>
+        </div>
+        <div v-if="space.user && space.note" class="space-loading"><text class="space-loading-text" :class="theme==='light' ? 'l-space-loading-text' : ''">{{ space.note }}</text></div>
+        <div v-if="space.videos.length" class="more-row" :class="wideScreen ? 'wide-more-row' : ''">
+          <div class="more-half" @click="loadSpacePage(space.page + 1, true)" :class="(theme==='light' ? 'l-more-half' : '') + (wideScreen ? ' wide-more-half' : '')">
+            <text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">{{ space.noMore ? '已全部加载' : space.loadingMore ? '加载中…' : '加载更多投稿' }}</text>
+          </div>
+        </div>
+        <div v-else-if="space.state === 'ready' && space.videos.length === 0" class="empty"><text class="empty-text" :class="theme==='light' ? 'l-empty-text' : ''">{{ space.note || 'TA 还没有投稿' }}</text></div>
+      </scroller>
+
+      <scroller v-else-if="tab === 'rcmd' || tab === 'hot'" class="list" :class="wideScreen ? 'wide-list' : ''">
+        <div v-for="it in currentItems" :key="it.bvid" class="vrow" @click="onPlayItem(it)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')">
+          <image class="thumb" :src="netMode === 'offline' ? '' : it.cover" :width="100" :height="56"></image>
+          <div class="vinfo">
+            <text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ it.title }}</text>
+            <div class="vmeta-row">
+              <div class="vup-hit" @click.stop="openSpace(it.mid)"><text class="vup" :class="theme==='light' ? 'l-vup' : ''">{{ it.up }}</text></div>
+              <text class="vmeta vmeta-inline" :class="theme==='light' ? 'l-vmeta' : ''">{{ vrest(it) }}</text>
+            </div>
           </div>
           <div class="queue-action" @click="onQueue(it)"><text class="queue-text" :class="theme==='light' ? 'l-queue-text' : ''">{{ isQueued(it) ? '已加入' : '稍后看' }}</text></div>
         </div>
@@ -75,7 +118,7 @@
         <div v-for="d in dynamicItems" :key="d.id" class="dyn-row" :class="(theme==='light' ? 'l-dyn-row' : '') + (wideScreen ? ' wide-dyn-row' : '')">
           <div class="dyn-head"><text class="dyn-name" :class="theme==='light' ? 'l-dyn-name' : ''">{{ d.name }}</text><text class="dyn-time" :class="theme==='light' ? 'l-dyn-time' : ''">{{ d.time }}</text></div>
           <text v-if="d.text" class="dyn-text" :class="theme==='light' ? 'l-dyn-text' : ''">{{ d.text }}</text>
-          <div v-if="d.bvid" class="vrow dyn-video" @click="playDynamic(d)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')"><image class="thumb" :src="d.cover" :width="96" :height="54"></image><div class="vinfo"><text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ d.title }}</text><text class="vmeta" :class="theme==='light' ? 'l-vmeta' : ''">{{ d.duration }}</text></div></div>
+          <div v-if="d.bvid" class="vrow dyn-video" @click="playDynamic(d)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')"><image class="thumb" :src="d.cover" :width="100" :height="56"></image><div class="vinfo"><text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ d.title }}</text><text class="vmeta" :class="theme==='light' ? 'l-vmeta' : ''">{{ d.duration }}</text></div></div>
         </div>
         <div class="more-row" :class="wideScreen ? 'wide-more-row' : ''" @click="loadMoreDynamic"><text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">{{ dynamicLoading ? '加载中…' : dynamicMore ? '加载更多' : '没有更多了' }}</text></div>
       </scroller>
@@ -105,16 +148,19 @@
         <!-- 视频：与推荐/热门同款卡片 -->
         <template v-for="it in searchItems">
           <div v-if="it.kind === 'video'" :key="it.key" class="vrow" @click="onPlayItem(it)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')">
-            <image class="thumb" :src="netMode === 'offline' ? '' : it.cover" :width="96" :height="54"></image>
+            <image class="thumb" :src="netMode === 'offline' ? '' : it.cover" :width="100" :height="56"></image>
             <div class="vinfo">
               <text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ it.title }}</text>
-              <text class="vmeta" :class="theme==='light' ? 'l-vmeta' : ''">{{ vmeta(it) }}</text>
+              <div class="vmeta-row">
+                <div class="vup-hit" @click.stop="openSpace(it.mid)"><text class="vup" :class="theme==='light' ? 'l-vup' : ''">{{ it.up }}</text></div>
+                <text class="vmeta vmeta-inline" :class="theme==='light' ? 'l-vmeta' : ''">{{ vrest(it) }}</text>
+              </div>
             </div>
             <div class="queue-action" @click="onQueue(it)"><text class="queue-text" :class="theme==='light' ? 'l-queue-text' : ''">{{ isQueued(it) ? '已加入' : '稍后看' }}</text></div>
           </div>
           <!-- 图文：同款卡片，进入图文详情（评论区与视频同族，专栏实测 type=12） -->
           <div v-else-if="it.kind === 'article'" :key="it.key" class="vrow" @click="openArticle(it)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')">
-            <image class="thumb" :src="netMode==='offline' ? '' : (it.cover)" :width="96" :height="54"></image>
+            <image class="thumb" :src="netMode==='offline' ? '' : (it.cover)" :width="100" :height="56"></image>
             <div class="vinfo">
               <text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ it.title }}</text>
               <text class="vmeta" :class="theme==='light' ? 'l-vmeta' : ''">{{ it.up }}{{ it.view ? ' · 阅读 ' + formatCount(it.view) : '' }}{{ it.reply ? ' · 评论 ' + it.reply : '' }}</text>
@@ -122,7 +168,7 @@
           </div>
           <!-- 直播：点击开播（经「我的 → 直播设置」里的转码服务器；未填地址 → 播放页提示） -->
           <div v-else-if="it.kind === 'live'" :key="it.key" class="vrow" @click="onPlayItem(it)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')">
-            <image class="thumb" :src="netMode==='offline' ? '' : (it.cover)" :width="96" :height="54"></image>
+            <image class="thumb" :src="netMode==='offline' ? '' : (it.cover)" :width="100" :height="56"></image>
             <div class="vinfo">
               <text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ it.title }}</text>
               <text class="vmeta" :class="theme==='light' ? 'l-vmeta' : ''">{{ it.up }}{{ it.online ? ' · 人气 ' + formatCount(it.online) : '' }}{{ it.cate ? ' · ' + it.cate : '' }}</text>
@@ -152,7 +198,7 @@
         <div class="mine-row" @click="openDownloads" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">离线下载 / 缓存管理</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ offlineItems.length }} 个视频 ›</text></div>
         <text v-if="cloudNote" class="mine-notice" :class="theme==='light' ? 'l-mine-notice' : ''">{{ cloudNote }}</text>
 
-        <div class="mine-head">
+        <div class="mine-head" :class="theme==='light' ? 'l-mine-head' : ''">
           <image v-if="avatarSrc" class="avatar" :src="avatarSrc" :width="40" :height="40"></image>
           <div v-else class="avatar avatar-fallback" :class="theme==='light' ? 'l-avatar-fallback' : ''"><text class="avatar-text" :class="theme==='light' ? 'l-avatar-text' : ''">{{ avatarLetter }}</text></div>
           <div class="mine-idcol">
@@ -198,7 +244,7 @@
       <!-- 账号管理：独立页面（登录方式、账号切换、Cookie 刷新） -->
       <scroller v-else-if="mineView==='accounts'" class="list" :class="wideScreen ? 'wide-list' : ''">
         <div class="mine-row" @click="mineView='info'" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">‹ 返回我的</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">账号管理</text></div>
-        <div class="mine-head">
+        <div class="mine-head" :class="theme==='light' ? 'l-mine-head' : ''">
           <image v-if="avatarSrc" class="avatar" :src="avatarSrc" :width="40" :height="40"></image>
           <div v-else class="avatar avatar-fallback" :class="theme==='light' ? 'l-avatar-fallback' : ''"><text class="avatar-text" :class="theme==='light' ? 'l-avatar-text' : ''">{{ avatarLetter }}</text></div>
           <div class="mine-idcol">
@@ -240,7 +286,7 @@
           <div class="dyn-head"><text class="dyn-name" :class="theme==='light' ? 'l-dyn-name' : ''">{{ d.name }}</text><text class="dyn-time" :class="theme==='light' ? 'l-dyn-time' : ''">{{ d.time }}</text></div>
           <text v-if="d.text" class="dyn-text" :class="theme==='light' ? 'l-dyn-text' : ''">{{ d.text }}</text>
           <div v-if="d.bvid" class="vrow dyn-video" @click="playDynamic(d)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')">
-            <image class="thumb" :src="d.cover" :width="96" :height="54"></image>
+            <image class="thumb" :src="d.cover" :width="100" :height="56"></image>
             <div class="vinfo"><text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ d.title }}</text><text class="vmeta" :class="theme==='light' ? 'l-vmeta' : ''">{{ d.duration }}</text></div>
           </div>
         </div>
@@ -251,7 +297,7 @@
         <text class="reply-status" :class="theme==='light' ? 'l-reply-status' : ''">{{ extraNote }}</text>
         <template v-if="!extraFolder"><div v-for="f in extraFolders" :key="'fav'+f.id" class="mine-row" @click="openFavoriteFolder(f)" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ f.title }}</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ f.count }} 个视频 ›</text></div></template>
         <template v-else>
-          <div v-for="it in extraItems" :key="'favvid'+it.bvid" class="vrow" @click="playExtraItem(it)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')"><image class="thumb" :src="netMode==='offline'?'':it.cover" :width="96" :height="54"></image><div class="vinfo"><text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ it.title }}</text><text class="vmeta" :class="theme==='light' ? 'l-vmeta' : ''">{{ vmeta(it) }}</text></div></div>
+          <div v-for="it in extraItems" :key="'favvid'+it.bvid" class="vrow" @click="playExtraItem(it)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')"><image class="thumb" :src="netMode==='offline'?'':it.cover" :width="100" :height="56"></image><div class="vinfo"><text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ it.title }}</text><text class="vmeta" :class="theme==='light' ? 'l-vmeta' : ''">{{ vmeta(it) }}</text></div></div>
           <div v-if="extraMore" class="more" @click="loadFavoritePage"><text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">{{ extraBusy?'加载中…':'更多收藏' }}</text></div>
         </template>
       </scroller>
@@ -275,7 +321,7 @@
         <div class="mine-row" @click="mineView='info'" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">‹ 返回我的</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ mineView==='history'?'播放历史':'稍后再看' }} · {{ netMode==='account'?'云端':'本地' }}</text></div>
         <text class="mine-notice" :class="theme==='light' ? 'l-mine-notice' : ''">{{ cloudNote }}</text>
         <div v-for="it in (mineView==='history'?history:watchLater)" :key="'lib'+it.bvid" class="vrow" @click="playLibraryItem(it)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')">
-          <image class="thumb" :src="netMode==='offline'?'':it.cover" :width="96" :height="54"></image>
+          <image class="thumb" :src="netMode==='offline'?'':it.cover" :width="100" :height="56"></image>
           <div class="vinfo"><text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ it.title }}</text><text class="vmeta" :class="theme==='light' ? 'l-vmeta' : ''">{{ it.up }} {{ mineView==='history'?historyTime(it.at):'' }}</text></div>
         </div>
         <div class="mine-row" @click="loadMoreLibrary" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ netMode==='account' && libraryMore?'加载更多':'已显示全部本地内容' }}</text></div>
@@ -414,7 +460,7 @@
         </template>
         <template v-else-if="commentsPanel==='related'">
           <text class="reply-status" :class="theme==='light' ? 'l-reply-status' : ''">{{ extraNote }}</text>
-          <div v-for="it in extraItems" :key="'rel'+it.bvid" class="vrow related-row" @click="playRelatedItem(it)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')"><image class="thumb" :src="netMode==='offline'?'':it.cover" :width="96" :height="54"></image><div class="vinfo related-info"><text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ it.title }}</text><text class="vmeta" :class="theme==='light' ? 'l-vmeta' : ''">{{ vmeta(it) }}</text></div></div>
+          <div v-for="it in extraItems" :key="'rel'+it.bvid" class="vrow related-row" @click="playRelatedItem(it)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')"><image class="thumb" :src="netMode==='offline'?'':it.cover" :width="100" :height="56"></image><div class="vinfo related-info"><text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ it.title }}</text><text class="vmeta" :class="theme==='light' ? 'l-vmeta' : ''">{{ vmeta(it) }}</text></div></div>
         </template>
         <template v-else>
           <text v-if="socialNote || cacheNote || confirmNote" class="reply-status" :class="theme==='light' ? 'l-reply-status' : ''">{{ socialNote }} {{ cacheNote }} {{ confirmNote }}</text>
@@ -444,21 +490,21 @@
     <div v-if="mode === 'play' && !commentsOpen && !chaptersOpen" class="info-col playback-info-col" :class="(theme==='light' ? 'l-info-col' : '') + (wideScreen ? ' wide-info-col wide-playback-info' : '')">
       <scroller class="info-scroll" :class="wideScreen ? 'wide-info-scroll' : ''">
         <text class="info-title playback-title" :class="theme==='light' ? 'l-info-title' : ''">{{ infoTitle }}</text>
-        <text class="info-up" :class="theme==='light' ? 'l-info-up' : ''">{{ infoUp }}</text>
+        <div class="info-up-hit" @click="openSpace(infoMid)"><text class="info-up" :class="(theme==='light' ? 'l-info-up' : '') + (infoMid ? ' info-up-link' : '')">{{ infoUp }}</text></div>
         <!-- 简介摘要：折叠两行，点击展开全文 -->
         <text
           v-if="introSummary"
-          :class="introExpanded ? 'info-intro info-intro-full' : 'info-intro'"
+          :class="(introExpanded ? 'info-intro info-intro-full' : 'info-intro') + (theme==='light' ? ' l-info-intro' : '')"
           @click="introExpanded = !introExpanded"
         >{{ introSummary }}</text>
-        <text v-if="introSummary && introHasMore && !introExpanded" class="info-intro-more">展开简介</text>
+        <text v-if="introSummary && introHasMore && !introExpanded" class="info-intro-more" :class="theme==='light' ? 'l-info-intro-more' : ''">展开简介</text>
         <!-- 点赞 / 投币 / 收藏 三个独立操作 -->
         <div v-if="!play.session.live" class="social-row" :class="wideScreen ? 'wide-social-row' : ''">
-          <div :class="(likeDone[socialKey] ? 'social-btn social-btn-done' : 'social-btn') + (theme==='light' ? (likeDone[socialKey] ? ' l-social-btn l-social-btn-done' : ' l-social-btn') : '')" @click="onLikeVideo"><image class="social-icon" :width="14" :height="14" resize="contain" :style="{width:'14px',height:'14px'}" :src="icons.like"></image><text class="social-btn-text" :class="theme==='light' ? 'l-social-btn-text' : ''">{{ likeDone[socialKey] ? '已赞' : '点赞' }}</text></div>
-          <div :class="(coinDone[socialKey] ? 'social-btn social-btn-done' : 'social-btn') + (theme==='light' ? (coinDone[socialKey] ? ' l-social-btn l-social-btn-done' : ' l-social-btn') : '')" @click="onCoinVideo"><image class="social-icon" :width="14" :height="14" resize="contain" :style="{width:'14px',height:'14px'}" :src="icons.coin"></image><text class="social-btn-text" :class="theme==='light' ? 'l-social-btn-text' : ''">投币</text></div>
-          <div class="social-btn" @click="onFavoriteVideo" :class="theme==='light' ? 'l-social-btn' : ''"><image class="social-icon" :width="14" :height="14" resize="contain" :style="{width:'14px',height:'14px'}" :src="icons.collect"></image><text class="social-btn-text" :class="theme==='light' ? 'l-social-btn-text' : ''">收藏</text></div>
+          <div :class="(likeDone[socialKey] ? 'social-btn social-btn-done' : 'social-btn') + (theme==='light' ? (likeDone[socialKey] ? ' l-social-btn l-social-btn-done' : ' l-social-btn') : '')" @click="onLikeVideo"><image class="social-icon" :width="14" :height="14" resize="contain" :style="{width:'14px',height:'14px'}" :src="theme==='light' ? icons.likeInk : icons.like"></image><text class="social-btn-text" :class="theme==='light' ? 'l-social-btn-text' : ''">{{ likeDone[socialKey] ? '已赞' : '点赞' }}</text></div>
+          <div :class="(coinDone[socialKey] ? 'social-btn social-btn-done' : 'social-btn') + (theme==='light' ? (coinDone[socialKey] ? ' l-social-btn l-social-btn-done' : ' l-social-btn') : '')" @click="onCoinVideo"><image class="social-icon" :width="14" :height="14" resize="contain" :style="{width:'14px',height:'14px'}" :src="theme==='light' ? icons.coinInk : icons.coin"></image><text class="social-btn-text" :class="theme==='light' ? 'l-social-btn-text' : ''">投币</text></div>
+          <div class="social-btn" @click="onFavoriteVideo" :class="theme==='light' ? 'l-social-btn' : ''"><image class="social-icon" :width="14" :height="14" resize="contain" :style="{width:'14px',height:'14px'}" :src="theme==='light' ? icons.collectInk : icons.collect"></image><text class="social-btn-text" :class="theme==='light' ? 'l-social-btn-text' : ''">收藏</text></div>
         </div>
-        <text v-if="socialNote" class="info-social-note">{{ socialNote }}</text>
+        <text v-if="socialNote" class="info-social-note" :class="theme==='light' ? 'l-info-social-note' : ''">{{ socialNote }}</text>
         <!-- 评论区入口（直播无评论区，显示播放态） -->
         <div v-if="!play.session.live" class="info-ctrl" @click="openComments" :class="(theme==='light' ? 'l-info-ctrl' : '') + (wideScreen ? ' wide-info-ctrl' : '')">
           <text class="info-ctrl-text" :class="theme==='light' ? 'l-info-ctrl-text' : ''">评论区{{ replyCount ? ' · ' + replyCount : '' }}</text>
@@ -522,10 +568,26 @@
       <text class="info-state" :class="theme==='light' ? 'l-info-state' : ''">{{ article.state === 'ok' ? '图文详情' : article.note }}</text>
       <text class="info-hint" :class="theme==='light' ? 'l-info-hint' : ''">左侧：返回图文列表</text>
     </div>
+    </template>
+    <div v-if="lockMode !== 'unlocked'" class="pin-screen" :class="wideScreen ? 'pin-screen-wide' : ''">
+      <div class="pin-info">
+        <text class="pin-title">{{ lockTitle }}</text>
+        <text class="pin-message">{{ lockMessage }}</text>
+        <text v-if="lockMode !== 'loading' && lockMode !== 'error'" class="pin-dots">{{ pinDots }}</text>
+        <div v-if="lockMode === 'error'" class="pin-action" @click="checkStartupLock"><text class="pin-action-text">重试读取</text></div>
+        <div v-if="lockCanCancel" class="pin-action" @click="cancelPinSetup"><text class="pin-action-text">取消</text></div>
+      </div>
+      <div v-if="lockMode !== 'loading' && lockMode !== 'error'" class="pin-pad">
+        <div v-for="(row, rowIndex) in pinRows" :key="'pin-row-' + rowIndex" class="pin-row">
+          <div v-for="key in row" :key="'pin-key-' + key" class="pin-key" @click="onPinKey(key)"><text class="pin-key-text">{{ key }}</text></div>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
 <script>
+import { readLock, enableLock, disableLock, verifyLock, unlockSession } from '../../services/startup_lock.js';
 import homeIcon from '../../assets/icons/home.png';
 import rankingIcon from '../../assets/icons/ranking.png';
 import classIcon from '../../assets/icons/class.png';
@@ -533,6 +595,14 @@ import relationIcon from '../../assets/icons/relation.png';
 import likeIcon from '../../assets/icons/like.png';
 import coinIcon from '../../assets/icons/coin.png';
 import collectIcon from '../../assets/icons/collect.png';
+// 浅色主题用深色图标：原图标为 #F3F3F3，浅色背景下几乎不可见。
+import homeInkIcon from '../../assets/icons/home-ink.png';
+import rankingInkIcon from '../../assets/icons/ranking-ink.png';
+import classInkIcon from '../../assets/icons/class-ink.png';
+import relationInkIcon from '../../assets/icons/relation-ink.png';
+import likeInkIcon from '../../assets/icons/like-ink.png';
+import coinInkIcon from '../../assets/icons/coin-ink.png';
+import collectInkIcon from '../../assets/icons/collect-ink.png';
 import {
   fetchRecommended,
   fetchPopular,
@@ -545,6 +615,7 @@ import {
 } from '../../services/feed.js';
 import { pageInsetsForScreen, videoLetterboxMasks } from '../../services/screen.js';
 import { nextPlaybackItem } from '../../services/playback_policy.js';
+import { fetchSpaceInfo, fetchSpaceVideos } from '../../services/bili/space.js';
 import { touchX, draggedRatio } from '../../services/progress.js';
 import { fetchAccountStats, fetchFavoriteFolders, fetchFavoriteVideos, fetchFavoriteStates, changeFavorite } from '../../services/bili/account.js';
 import { fetchChapters } from '../../services/bili/playback.js';
@@ -676,6 +747,9 @@ export default {
   data() {
     return {
       pageInsets: { marginLeft: '0px', marginTop: '0px' },
+      // PIN 锁屏：模板已就位，页面侧尚未接入 readLock/verifyLock，先固定为已解锁，
+      // 避免 lockMode 未定义时主界面被 v-if 整页隐藏（启动锁功能接入时改为 created 内读取）。
+      lockMode: 'unlocked',
       wideScreen: false,
       tabs: TABS,
       searchTypes: SEARCH_TYPES_UI,
@@ -738,11 +812,14 @@ export default {
       liveTestText: '',   // 测连结果
       // 登录 / 扫码
       mineView: 'info',
+      // UP 主页：从视频卡 UP 名或播放页进入
+      space: { open: false, mid: 0, state: 'idle', note: '', user: null, videos: [], page: 1, noMore: false, loadingMore: false, epoch: 0 },
+      browseReturn: null,
       profile: null,
       profileStatus: '',
       qr: { state: 'idle', rows: [], size: 0, seconds: 180, message: '准备中…', key: '' },
       qrMode: 'tv',
-      icons: { home: homeIcon, ranking: rankingIcon, class: classIcon, relation: relationIcon, like: likeIcon, coin: coinIcon, collect: collectIcon },
+      icons: { home: homeIcon, ranking: rankingIcon, class: classIcon, relation: relationIcon, like: likeIcon, coin: coinIcon, collect: collectIcon, homeInk: homeInkIcon, rankingInk: rankingInkIcon, classInk: classInkIcon, relationInk: relationInkIcon, likeInk: likeInkIcon, coinInk: coinInkIcon, collectInk: collectInkIcon },
       updateInfo: null, updateNote: '', updateChecking: false, theme: 'dark', dynamicItems: [], dynamicOffset: '', dynamicMore: true, dynamicLoading: false, dynamicNote: '',
       // 评论（评论覆盖面板：scroller 滑动 + 行内子楼）
       replies: [],
@@ -758,7 +835,7 @@ export default {
     };
   },
   computed: {
-    browseTitle(){return this.tab==='rcmd'?'发现 · 推荐':this.tab==='hot'?'正在热门':this.tab==='search'?'搜索与探索':this.tab==='dynamic'?'关注动态':this.mineView==='favorites'?'收藏空间':this.mineView==='downloads'?'离线空间':'我的空间';},
+    browseTitle(){ if(this.space.open) return this.space.user ? this.space.user.name : 'UP 的空间'; return this.tab==='rcmd'?'发现 · 推荐':this.tab==='hot'?'正在热门':this.tab==='search'?'搜索与探索':this.tab==='dynamic'?'关注动态':this.mineView==='favorites'?'收藏空间':this.mineView==='downloads'?'离线空间':'我的空间';},
     progressRatio() {
       if (this.progressDrag) return this.progressDrag.ratio;
       const s = this.play.session;
@@ -805,6 +882,9 @@ export default {
     },
     infoUp() {
       return this.play.session ? this.play.session.up : '';
+    },
+    infoMid() {
+      return this.play.session ? (Number(this.play.session.mid) || 0) : 0;
     },
     appVersion() { return APP_VERSION; },
     avatarSrc() {
@@ -928,6 +1008,24 @@ export default {
       if (d) parts.push(d);
       return parts.join(' · ');
     },
+    // 卡片 meta 行：UP 名单独可点，其余信息从 ' · ' 起
+    vrest(it) {
+      const parts = [];
+      const c = formatCount(it.view);
+      if (c) parts.push(c + '播放');
+      const d = formatDuration(it.durationSec);
+      if (d) parts.push(d);
+      return parts.length ? ' · ' + parts.join(' · ') : '';
+    },
+    spaceVmeta(it) {
+      const parts = [];
+      const c = formatCount(it.view);
+      if (c) parts.push(c + '播放');
+      if (it.comment) parts.push(it.comment + '评论');
+      if (it.duration) parts.push(it.duration);
+      if (it.date) parts.push(it.date);
+      return parts.join(' · ');
+    },
     // 模板不能直接用模块导入 → 方法转发（图文/直播卡片计数展示）
     formatCount(n) {
       return formatCount(n);
@@ -996,6 +1094,7 @@ export default {
       const uiCheck=await getJson(KEYS.autotest,null);if(uiCheck&&uiCheck.uiOnly){await this.runUiCheck();return;}
       const socialCheck=await getJson(KEYS.autotest,null);if(socialCheck&&socialCheck.socialOnly){await this.runSocialCheck();return;}
       const downloadCheck=await getJson(KEYS.autotest,null);if(downloadCheck&&downloadCheck.downloadsOnly){this.tab='mine';await this.openDownloads();const m=await player.getPlayerModule();logWarn('[bili] DOWNLOADS_PAGE_'+(m&&m.cacheInspect&&m.cacheDelete&&m.cacheStorage?'PASS':'FAIL')+' tasks='+this.downloadTasks.length+' cached='+this.offlineItems.length);return;}
+      const spaceCheck=await getJson(KEYS.autotest,null);if(spaceCheck&&spaceCheck.spaceOnly){await this.openSpace(Number(spaceCheck.mid)||2);logWarn('[bili] SPACE_PAGE_'+(this.space.state==='ready'?'PASS':'FAIL')+' state='+this.space.state+' note='+this.space.note+' user='+(this.space.user?this.space.user.name:'')+' videos='+this.space.videos.length);return;}
       if(this.netMode==='offline'){this.tab='mine';await this.refreshCloud();const test=await getJson(KEYS.autotest,null);if(test&&test.offlineOnly)await this.runOfflineCheck();return;}
       if (sess.buvid3) {
         this.buvidShort = '触点 ' + sess.buvid3.slice(0, 8) + '…' + sess.buvid3.slice(-4);
@@ -2568,6 +2667,81 @@ export default {
       this.loadMoreChildren();
     },
 
+    /* ---------- UP 主页 ---------- */
+    async openSpace(mid) {
+      const id = Math.floor(Number(mid) || 0);
+      if (!(id > 0)) return;
+      if (this.space.open && this.space.mid === id) return;
+      if (this.mode !== 'browse') await this.onBack();
+      const s = this.space;
+      s.epoch++;
+      s.open = true;
+      s.mid = id;
+      s.state = 'loading';
+      s.note = '';
+      s.user = null;
+      s.videos = [];
+      s.page = 1;
+      s.noMore = false;
+      s.loadingMore = false;
+      this.browseReturn = { tab: this.tab, mineView: this.mineView };
+      this.statusText = '加载 UP 主页…';
+      const epoch = s.epoch;
+      const gen = this.gen;
+      const r = await fetchSpaceInfo(this.client, id);
+      if (epoch !== s.epoch || gen !== this.gen || !s.open) return;
+      if (!r.ok) {
+        s.state = 'error';
+        s.note = r.message || '用户信息加载失败';
+        this.statusText = s.note;
+        return;
+      }
+      s.user = r.user;
+      s.state = 'ready';
+      this.statusText = '';
+      await this.loadSpacePage(1, false);
+    },
+    async loadSpacePage(page, more) {
+      const s = this.space;
+      if (!s.open) return;
+      if (more && (s.loadingMore || s.noMore)) return;
+      const pn = Math.max(1, Math.floor(Number(page) || 1));
+      const epoch = s.epoch;
+      const gen = this.gen;
+      if (more) s.loadingMore = true;
+      else s.state = 'loading';
+      try {
+        const r = await fetchSpaceVideos(this.client, s.mid, pn);
+        if (epoch !== s.epoch || gen !== this.gen || !s.open) return;
+        if (!r.ok) {
+          s.note = r.message || '投稿加载失败';
+          if (!more) s.state = 'error';
+          return;
+        }
+        s.state = 'ready';
+        s.page = pn;
+        s.noMore = !!r.noMore;
+        s.note = '';
+        s.videos = more ? s.videos.concat(r.items) : r.items;
+      } finally {
+        if (more) s.loadingMore = false;
+      }
+    },
+    closeSpace() {
+      const s = this.space;
+      s.epoch++;
+      s.open = false;
+      s.user = null;
+      s.videos = [];
+      s.state = 'idle';
+      s.note = '';
+      const back = this.browseReturn;
+      this.browseReturn = null;
+      if (back) {
+        this.tab = back.tab;
+        this.mineView = back.mineView;
+      }
+    },
     async onBack() {
       this.checkpointPlayback();
       this.chaptersOpen = false;

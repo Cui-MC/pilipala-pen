@@ -227,6 +227,89 @@ async function main() {
     assert.ok(queries[2].includes('order=totalrank'));
     assert.ok(queries[3].includes('order=totalrank'));
   });
+  test('用户空间：资料与投稿归一化（兜底/过滤/时长/日期）', async () => {
+    const {
+      normalizeSpaceUser,
+      normalizeSpaceVideo,
+      formatDate,
+      parseLength,
+      fetchSpaceInfo,
+      fetchSpaceVideos,
+      SPACE_PAGE_SIZE
+    } = await import('../src/services/bili/space.js');
+    const u = normalizeSpaceUser({
+      mid: 123,
+      name: '测试UP',
+      face: '//i0.hdslb.com/a.jpg',
+      sign: '<b>简介</b>',
+      level: '6',
+      fans: 1200,
+      following: 3,
+      archive_count: 9
+    });
+    assert.strictEqual(u.mid, 123);
+    assert.strictEqual(u.name, '测试UP');
+    assert.strictEqual(u.face, 'http://i0.hdslb.com/a.jpg');
+    assert.strictEqual(u.sign, '简介');
+    assert.strictEqual(u.level, 6);
+    assert.strictEqual(u.fans, 1200);
+    assert.strictEqual(u.archives, 9);
+    assert.strictEqual(normalizeSpaceUser({}), null);
+
+    const v = normalizeSpaceVideo(
+      {
+        bvid: 'BV1xx411c7mD',
+        title: '标题<em>x</em>',
+        pic: '//i1.hdslb.com/b.png',
+        length: '1:02:03',
+        created: 1728000000,
+        play: 99,
+        comment: 7,
+        mid: 88
+      },
+      88
+    );
+    assert.strictEqual(v.bvid, 'BV1xx411c7mD');
+    assert.strictEqual(v.title, '标题x');
+    assert.strictEqual(v.cover, 'http://i1.hdslb.com/b.png');
+    assert.strictEqual(v.durationSec, 3723);
+    assert.strictEqual(v.date, formatDate(1728000000));
+    assert.strictEqual(v.view, 99);
+    assert.strictEqual(v.mid, 88);
+    assert.strictEqual(normalizeSpaceVideo({ bvid: 'bad' }), null);
+    assert.strictEqual(parseLength('03:44'), 224);
+
+    assert.strictEqual((await fetchSpaceInfo({}, 0)).ok, false);
+    const info = await fetchSpaceInfo({ signedRequest: async () => ({ ok: true, data: { mid: 5 } }) }, 5);
+    assert.ok(info.ok && info.user.mid === 5);
+    const bad = await fetchSpaceInfo({ signedRequest: async () => ({ ok: false, message: 'x' }) }, 5);
+    assert.strictEqual(bad.ok, false);
+
+    const calls = [];
+    const fake = {
+      signedRequest: async (path, params) => {
+        calls.push({ path: path, params: params });
+        return {
+          ok: true,
+          data: {
+            list: {
+              vlist: Array.from({ length: params.ps }, () => ({
+                bvid: 'BV1xx411c7mD',
+                title: 't',
+                mid: params.mid
+              }))
+            },
+            page: { count: 15 }
+          }
+        };
+      }
+    };
+    const r1 = await fetchSpaceVideos(fake, 42, 1);
+    assert.ok(r1.ok && r1.items.length === SPACE_PAGE_SIZE && r1.noMore === false);
+    assert.strictEqual(calls[0].path, '/x/space/wbi/arc/search');
+    assert.strictEqual(calls[0].params.mid, 42);
+    assert.strictEqual(calls[0].params.pn, 1);
+  });
   test('X7画布：原生像素居中，X5保持零偏移', async () => {
     const { pageInsetsForScreen } = await import('../src/services/screen.js');
     assert.deepStrictEqual(pageInsetsForScreen(960, 266), { marginLeft: '80px', marginTop: '6px' });

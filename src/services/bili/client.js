@@ -144,6 +144,10 @@ export function createClient(opts) {
   const now = o.now || (() => Date.now());
   const timeout = o.timeout || DEFAULT_TIMEOUT;
   let headers = o.headers || apiHeaders('');
+  // 匿名身份：空间/WBI 接口对无 buvid 的请求会 -352，首次需要时自动申请并缓存
+  let cookieStr = '';
+  let buvidSel = null;
+  let buvidTried = false;
 
   // JSON 响应四段归一化（GET request 与 form POST postForm 共用同一语义）
   function normalizeJson(res, ro, ms) {
@@ -209,7 +213,8 @@ export function createClient(opts) {
   }
 
   function setCookie(cookie) {
-    headers = apiHeaders(cookie || '');
+    cookieStr = cookie || '';
+    headers = apiHeaders(cookieStr);
   }
 
   // nav 的浏览器化请求头（在客户端现有头基础上补齐指纹字段；native 栈需要）
@@ -274,8 +279,9 @@ export function createClient(opts) {
       if (!best || (WBI_RANK[r.stage] != null ? WBI_RANK[r.stage] : 9) < (WBI_RANK[best.stage] != null ? WBI_RANK[best.stage] : 9)) {
         best = r;
       }
-      // api/http = 服务端已明确应答（签名/权限/HTTP 状态），换栈重试无意义 → 提前收敛
-      if (r.stage === 'api' || r.stage === 'http') break;
+      // 服务端已明确应答（-352 除外）时换栈无意义 → 提前收敛；
+      // -352 是 UA/指纹风控，libcurl 原生栈指纹不同，值得换栈重试一次。
+      if ((r.stage === 'api' && r.code !== -352) || r.stage === 'http') break;
     }
     return best;
   }
@@ -288,6 +294,28 @@ export function createClient(opts) {
     const b3 = typeof d.b_3 === 'string' ? d.b_3 : '';
     if (!b3) return fail('api', { code: 0, message: 'spi 缺少 b_3' });
     return { ok: true, code: 0, buvid3: b3, buvid4: typeof d.b_4 === 'string' ? d.b_4 : '', ms: r.ms };
+  }
+
+  // 确保 Cookie 里有 buvid3/buvid4（匿名触点在风控眼里是“设备身份”）：
+  // 空间类接口在无 buvid 时返回 -352(v_voucher)，先补指纹再签名请求。
+  // 成功一次后闭包内缓存；页面侧可通过 ensureBuvid() 拿到指纹并持久化。
+  async function ensureBuvid() {
+    if (/buvid3=/.test((headers.Cookie || ''))) return true;
+    if (buvidSel) {
+      const extra = 'buvid3=' + buvidSel.b3 + (buvidSel.b4 ? '; buvid4=' + buvidSel.b4 : '');
+      cookieStr = cookieStr ? extra + '; ' + cookieStr : extra;
+      headers = apiHeaders(cookieStr);
+      return true;
+    }
+    if (buvidTried) return false;
+    buvidTried = true;
+    const r = await fetchFinger();
+    if (!r.ok || !r.buvid3) return false;
+    buvidSel = { b3: r.buvid3, b4: r.buvid4 || '' };
+    const extra = 'buvid3=' + buvidSel.b3 + (buvidSel.b4 ? '; buvid4=' + buvidSel.b4 : '');
+    cookieStr = cookieStr ? extra + '; ' + cookieStr : extra;
+    headers = apiHeaders(cookieStr);
+    return { buvid3: buvidSel.b3, buvid4: buvidSel.b4 };
   }
 
   // 二进制 GET（protobuf 弹幕 seg.so）：**native httpjson getBinary**（ArrayBuffer 保字节）。
@@ -309,6 +337,7 @@ export function createClient(opts) {
 
   let signMemo = null;
   async function signedRequest(path, params, options) {
+    await ensureBuvid();
     if (!signMemo || Date.now() - signMemo.at > 300000) {
       const keys = await fetchWbiKeys();
       if (!keys.ok) return keys;
@@ -379,6 +408,7 @@ export function createClient(opts) {
     getHeaders: () => headers,
     fetchWbiKeys: fetchWbiKeys,
     fetchFinger: fetchFinger,
+    ensureBuvid: ensureBuvid,
     fetchView: fetchView,
     fetchPlayurl: fetchPlayurl
   };

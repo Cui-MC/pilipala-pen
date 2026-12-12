@@ -17,6 +17,7 @@ async function main() {
   const deps = {
     normalizeLibrary, normalizeLive, touchX, draggedRatio, SEEK_STEP_MS: 20000,
     homeIcon: '', rankingIcon: '', classIcon: '', relationIcon: '', likeIcon: '', coinIcon: '', collectIcon: '',
+    homeInkIcon: '', rankingInkIcon: '', classInkIcon: '', relationInkIcon: '', likeInkIcon: '', coinInkIcon: '', collectInkIcon: '',
     saveHistory: (h) => { saved.push(JSON.parse(JSON.stringify(h))); },
     saveLibrary: () => Promise.resolve(), logWarn: () => {},
     seekBy: () => new Promise((resolve) => { pendingSeek = resolve; }),

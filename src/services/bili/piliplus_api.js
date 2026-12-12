@@ -12,6 +12,7 @@ export const API = {
   favFolders: '/x/v3/fav/folder/created/list-all', favVideos: '/x/v3/fav/resource/list', related: '/x/web-interface/archive/related',
   triple: '/x/web-interface/archive/like/triple',
   like: '/x/web-interface/archive/like', coin: '/x/web-interface/coin/add',
+  spaceInfo: '/x/space/wbi/acc/info', spaceArc: '/x/space/wbi/arc/search',
   history: '/x/web-interface/history/cursor', heartbeat: '/x/click-interface/web/heartbeat',
   later: '/x/v2/history/toview/web', laterAdd: '/x/v2/history/toview/add', laterDelete: '/x/v2/history/toview/v2/dels'
 };
