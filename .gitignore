@@ -26,7 +26,7 @@ Thumbs.db
 *.swp
 
 # 中间迭代构建产物（仅发布件 劈里啪啦.amr 入库）
-8002026091900004.*.amr
+80020*.amr
 
 # 服务端 HLS 分片缓存（运行时产物）
 server/hls_cache/

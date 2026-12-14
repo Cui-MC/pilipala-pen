@@ -74,7 +74,7 @@ v1.0.1 旧版实拍（视觉更新前的浅色主题等）：
 ```bash
 adb push pilipala-X7.amr /tmp/pilipala.amr
 adb shell miniapp_cli install /tmp/pilipala.amr
-adb shell miniapp_cli start 8002026091900004 index
+adb shell miniapp_cli start 8002026121400001 index
 ```
 
 首次进入「我的 → 扫码登录」用手机 B 站扫码即可登录。
@@ -96,7 +96,7 @@ mkdir -p node_modules/node/bin && cp node_modules/node-win-x64/bin/node.exe node
 回到项目目录：
 
 ```bash
-npm run build       # -q 预编译 -p 打包，产物 8002026091900004.<版本>.amr
+npm run build       # -q 预编译 -p 打包，产物 8002026121400001.<版本>.amr
 npm run build:dev   # 不预编译、不打包，便于本地排查
 npm test            # 逻辑 / 接口 / 几何回归
 node test/qr_login_test.js
@@ -111,7 +111,7 @@ $env:ZIG_EXE = 'C:\path\to\zig.exe'
 ./native/build.ps1 -Target aarch64-linux-gnu.2.31 -StubDirectory .deploy/native64 -OutputDirectory .deploy/x7-libs -DrmBackend   # X7（aarch64）
 ```
 
-`-DrmBackend` 会让 X7 包使用 `native/csrc/drm_backend.h` 的 DRM 后端；不传则使用 `drm_display.h`（自动探测 DRM，X5 回落 fbdev）。打包 AMR 时用 `aiot-vue-cli` 构建，产物形如 `8002026091900004.<版本>.amr`。
+`-DrmBackend` 会让 X7 包使用 `native/csrc/drm_backend.h` 的 DRM 后端；不传则使用 `drm_display.h`（自动探测 DRM，X5 回落 fbdev）。打包 AMR 时用 `aiot-vue-cli` 构建，产物形如 `8002026121400001.<版本>.amr`。
 
 > 注意：仓库内 `libs/` 当前存放的是 **X7（aarch64）** 的官方二进制，直接 `npm run build` 得到 X7 包；要出 X5 包需先用 `./native/build.ps1`（armhf）重新生成 `libs/`，或从历史版本恢复 32 位库。X5/X7 两个包的原生库不能混装。
 

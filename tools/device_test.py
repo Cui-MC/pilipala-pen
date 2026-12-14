@@ -17,7 +17,7 @@ import time
 import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
-APPID = '8002026091900004'
+APPID = '8002026121400001'
 ADB = os.environ.get('BILI_ADB') or os.environ.get('ADB') or shutil.which('adb')
 
 
