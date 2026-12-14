@@ -1,28 +1,14 @@
-// 旧 appid 数据迁移。
-// Falcon 应用只能读写自身 appid 的 storage，无法直接读取旧 appid 的数据；
-// 真实迁移由宿主侧 tools/migrate-appid.py 完成（adb 复制 preferences.json），
-// 应用内负责展示迁移状态、引导与迁移后的重启提示。
-import { getJson, setJson } from './storage.js';
+import { getJson, importJsonIfMissing } from './storage.js';
+import { getPlayerModule } from './player.js';
 
 export const MIGRATE_KEY = 'bili_migrate';
 export const MIGRATE_FROM_APPID = '8002026091900004';
 export const MIGRATE_TO_APPID = '8002026121400001';
 
-// 会随迁移带走的用户数据键；tools/migrate-appid.py 的 MIGRATED_KEYS 与此保持一致。
-export const MIGRATED_KEYS = [
-  'bvp_session',
-  'bili_accounts_v1',
-  'bili_active_account',
-  'bili_mode',
-  'bili_history',
-  'bili_watch_later',
-  'bili_favorites',
-  'bili_fav_folders',
-  'bili_offline',
-  'bili_offline_jobs',
-  'bvp_settings',
-  'bili_theme',
-  'bili_search_recent'
+const MIGRATED_KEYS = [
+  'bvp_session', 'bili_accounts_v1', 'bili_mode', 'bili_history',
+  'bili_watchlater', 'bili_library', 'bili_offline_v1',
+  'bvp_settings', 'bvp_live', 'bili_theme'
 ];
 
 export async function getMigrateState() {
@@ -30,18 +16,47 @@ export async function getMigrateState() {
   return v && v.ready ? v : null;
 }
 
-export async function markMigrated(meta) {
-  await setJson(MIGRATE_KEY, Object.assign({ ready: true, at: Date.now() }, meta || {}));
+async function readLegacyPreferences() {
+  const m = await getPlayerModule();
+  if (!m || typeof m.readLegacyPreferences !== 'function') {
+    return { ok: false, message: '当前安装包不支持笔端迁移' };
+  }
+  const r = m.readLegacyPreferences();
+  if (!r || !r.ok) return { ok: false, message: (r && r.error) || '读取旧版数据失败' };
+  try { return { ok: true, data: JSON.parse(r.data) }; }
+  catch (e) { return { ok: false, message: '旧版数据不是有效 JSON' }; }
 }
 
-export async function clearMigrateState() {
-  await setJson(MIGRATE_KEY, null);
+export async function importLegacy(readPreferences = readLegacyPreferences) {
+  const moved = [];
+  const kept = [];
+  try {
+    const read = await readPreferences();
+    if (!read.ok) return read;
+    const src = read.data;
+    if (!src || typeof src !== 'object' || Array.isArray(src)) return { ok: false, message: '旧版数据格式无效' };
+    for (const key of MIGRATED_KEYS) {
+      if (typeof src[key] !== 'string') continue;
+      let value;
+      try { value = JSON.parse(src[key]); } catch (e) { continue; }
+      if (value === null) continue;
+      if (await importJsonIfMissing(key, value)) moved.push(key);
+      else kept.push(key);
+    }
+    if (!moved.length && !kept.length) return { ok: false, message: '没有可迁移的旧版数据' };
+    await importJsonIfMissing(MIGRATE_KEY, {
+      ready: true, at: Date.now(), from: MIGRATE_FROM_APPID, to: MIGRATE_TO_APPID, keys: moved, kept
+    });
+    return { ok: true, moved, kept };
+  } catch (e) {
+    return { ok: false, message: moved.length ? '部分数据已保存，其余未完成，可重试' : '迁移未完成，请重试' };
+  }
 }
 
 export function migrateHint(state) {
   if (state && state.ready) {
-    const n = Array.isArray(state.keys) ? state.keys.length : (Number(state.count) || 0);
-    return '已从旧版迁移 ' + (n || '若干') + ' 项数据。重启应用后生效。';
+    const n = Array.isArray(state.keys) ? state.keys.length : Number(state.count) || 0;
+    return n ? '已导入 ' + n + ' 项。重新打开应用后生效。' : '已有数据已保留，无需重复迁移。';
   }
-  return '迁移旧版（' + MIGRATE_FROM_APPID + '）的登录态与历史：在电脑上运行 python tools/migrate-appid.py';
+  return '在词典笔上导入旧版数据；新版已有的项目会保留。';
 }

@@ -2489,6 +2489,63 @@ static JSValue js_setZoom(JSContext *ctx, JSValueConst this_val, int argc, JSVal
 
 #include "offline_cache.h"
 
+static int open_legacy_preferences(void) {
+    const char *roots[] = { "secondary", NULL };
+    const char *dirs[] = { "miniapp", "data", "mini_app", "pkg", "8002026091900004", "data", "sharedpreferences" };
+    for (size_t i = 0; i < sizeof(roots) / sizeof(roots[0]); i++) {
+        const int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+        int fd = open("/userdisk", flags);
+        if (fd < 0) return -1;
+        if (roots[i]) {
+            int next = openat(fd, roots[i], flags);
+            close(fd);
+            fd = next;
+        }
+        for (size_t j = 0; fd >= 0 && j < sizeof(dirs) / sizeof(dirs[0]); j++) {
+            int next = openat(fd, dirs[j], flags);
+            close(fd);
+            fd = next;
+        }
+        if (fd < 0) continue;
+        int file = openat(fd, "preferences.json", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+        close(fd);
+        if (file >= 0) return file;
+    }
+    return -1;
+}
+
+static JSValue js_readLegacyPreferences(JSContext *ctx, JSValueConst t, int n, JSValueConst *a) {
+    (void)t; (void)n; (void)a;
+    JSValue r = JS_NewObject(ctx);
+    mk_bool(ctx, "ok", 0, r);
+    int fd = open_legacy_preferences();
+    if (fd < 0) { mk_str(ctx, "error", "找不到或无法读取旧版数据", r); return r; }
+    struct stat st;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > 4 * 1024 * 1024) {
+        close(fd);
+        mk_str(ctx, "error", "旧版数据文件无效或过大", r);
+        return r;
+    }
+    FILE *f = fdopen(fd, "rb");
+    if (!f) { close(fd); mk_str(ctx, "error", "无法打开旧版数据", r); return r; }
+    size_t size = (size_t)st.st_size;
+    char *buf = malloc(size + 1);
+    if (!buf) { fclose(f); mk_str(ctx, "error", "内存不足", r); return r; }
+    size_t got = fread(buf, 1, size, f);
+    int valid = got == size && fgetc(f) == EOF && !ferror(f) && !memchr(buf, 0, got);
+    fclose(f);
+    if (!valid) {
+        free(buf);
+        mk_str(ctx, "error", "旧版数据读取不完整，请关闭旧版后重试", r);
+        return r;
+    }
+    buf[got] = 0;
+    mk_str(ctx, "data", buf, r);
+    free(buf);
+    mk_bool(ctx, "ok", 1, r);
+    return r;
+}
+
 /* ---------------- 模块注册 ---------------- */
 
 static int player_module_init(JSContext *ctx, JSModuleDef *m) {
@@ -2518,6 +2575,8 @@ static int player_module_init(JSContext *ctx, JSModuleDef *m) {
     JS_SetModuleExport(ctx, m, "cacheStatus", JS_NewCFunction(ctx, js_cacheStatus, "cacheStatus", 5));
     JS_SetPropertyStr(ctx, def, "cacheCancel", JS_NewCFunction(ctx, js_cacheCancel, "cacheCancel", 5));
     JS_SetModuleExport(ctx, m, "cacheCancel", JS_NewCFunction(ctx, js_cacheCancel, "cacheCancel", 5));
+    JS_SetPropertyStr(ctx, def, "readLegacyPreferences", JS_NewCFunction(ctx, js_readLegacyPreferences, "readLegacyPreferences", 0));
+    JS_SetModuleExport(ctx, m, "readLegacyPreferences", JS_NewCFunction(ctx, js_readLegacyPreferences, "readLegacyPreferences", 0));
     JS_SetModuleExport(ctx, m, "default", def);
     JS_SetModuleExport(ctx, m, "open", JS_NewCFunction(ctx, js_open, "open", 13));
     JS_SetModuleExport(ctx, m, "pause", JS_NewCFunction(ctx, js_pause, "pause", 0));
@@ -2545,6 +2604,7 @@ static JSModuleDef *player_module_load(JSContext *ctx, const char *moduleName) {
         JS_AddModuleExport(ctx, m, "cacheStart");
         JS_AddModuleExport(ctx, m, "cacheStatus");
         JS_AddModuleExport(ctx, m, "cacheCancel");
+        JS_AddModuleExport(ctx, m, "readLegacyPreferences");
         JS_AddModuleExport(ctx, m, "default");
         JS_AddModuleExport(ctx, m, "open");
         JS_AddModuleExport(ctx, m, "pause");

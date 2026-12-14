@@ -637,7 +637,7 @@ import { favoriteFolders, favoriteVideos, relatedVideos, recentSearches, remembe
 import { tripleVideo, likeVideo, coinVideo, fetchLikeState } from '../../services/bili/social.js';
 import { fetchVideoTags, fetchVideoOnline } from '../../services/bili/video.js';
 import { APP_VERSION, fetchLatestRelease, isNewer, mirrorNames, getPreferredMirror, setPreferredMirror } from '../../services/update.js';
-import { getMigrateState, migrateHint } from '../../services/migrate.js';
+import { getMigrateState, migrateHint, importLegacy } from '../../services/migrate.js';
 import { fetchDynamicFeed } from '../../services/bili/dynamic.js';
 import { API, APP_UA } from '../../services/bili/piliplus_api.js';
 import { loadHistory, saveHistory, pushHistory, formatHistoryTime } from '../../services/history.js';
@@ -2941,9 +2941,28 @@ export default {
       finally{this.updateChecking=false;}
     },
     async openMigrate(){
-      this.migrateState = await getMigrateState();
-      this.migrateNote = migrateHint(this.migrateState);
-      logWarn('[bili] migrate state=' + JSON.stringify(this.migrateState));
+      const state = await getMigrateState();
+      if (state && state.ready) {
+        this.migrateState = state;
+        this.migrateNote = migrateHint(state);
+        return;
+      }
+      this.migrateNote = '正在从旧版读取数据…';
+      try {
+        const r = await importLegacy();
+        if (r.ok) {
+          this.migrateState = await getMigrateState();
+          this.migrateNote = r.moved.length
+            ? '已导入 ' + r.moved.length + ' 项（' + r.moved.join('、') + '）。重新打开应用后生效。'
+            : '新版已有这些数据，已保留原有内容。重新打开应用后生效。';
+        } else {
+          this.migrateNote = '迁移未完成：' + (r.message || '未知错误') + '（可重试，或用电脑运行 tools/migrate-appid.py）。';
+        }
+        logWarn('[bili] migrate ' + this.migrateNote);
+      } catch (e) {
+        this.migrateNote = '迁移失败，请稍后重试。';
+        logWarn('[bili] migrate error ' + e);
+      }
     },
     async cycleUpdateMirror(){
       const list = mirrorNames();
