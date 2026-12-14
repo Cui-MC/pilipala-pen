@@ -235,6 +235,9 @@
         <text v-if="liveNote" class="mine-notice" :class="theme==='light' ? 'l-mine-notice' : ''">{{ liveNote }}</text>
         <div class="mine-row" @click="toggleTheme" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">外观</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ theme==='light' ? '浅色' : '深色' }} · 点击切换 ›</text></div>
         <div class="mine-row" @click="checkUpdate" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">检查更新</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">v{{ appVersion }}{{ updateNote ? ' · ' + updateNote : '' }}</text></div>
+        <div class="mine-row" @click="cycleUpdateMirror" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">更新镜像源</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ updateMirrorLabel }}</text></div>
+        <div class="mine-row" @click="openMigrate" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">迁移旧版数据</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ migrateState && migrateState.ready ? '已迁移 · 查看' : '从旧版导入 ›' }}</text></div>
+        <text v-if="migrateNote" class="mine-notice" :class="theme==='light' ? 'l-mine-notice' : ''">{{ migrateNote }}</text>
         <div class="mine-row" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')">
           <text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">劈里啪啦</text>
           <text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">v{{ appVersion }} · {{ profile ? '已登录' : '匿名' }}</text>
@@ -633,7 +636,8 @@ import { resolveVideoUrl } from '../../services/play_session.js';
 import { favoriteFolders, favoriteVideos, relatedVideos, recentSearches, rememberSearch, clearSearches } from '../../services/library_extra.js';
 import { tripleVideo, likeVideo, coinVideo, fetchLikeState } from '../../services/bili/social.js';
 import { fetchVideoTags, fetchVideoOnline } from '../../services/bili/video.js';
-import { APP_VERSION, fetchLatestRelease, isNewer } from '../../services/update.js';
+import { APP_VERSION, fetchLatestRelease, isNewer, mirrorNames, getPreferredMirror, setPreferredMirror } from '../../services/update.js';
+import { getMigrateState, migrateHint } from '../../services/migrate.js';
 import { fetchDynamicFeed } from '../../services/bili/dynamic.js';
 import { API, APP_UA } from '../../services/bili/piliplus_api.js';
 import { loadHistory, saveHistory, pushHistory, formatHistoryTime } from '../../services/history.js';
@@ -820,7 +824,7 @@ export default {
       qr: { state: 'idle', rows: [], size: 0, seconds: 180, message: '准备中…', key: '' },
       qrMode: 'tv',
       icons: { home: homeIcon, ranking: rankingIcon, class: classIcon, relation: relationIcon, like: likeIcon, coin: coinIcon, collect: collectIcon, homeInk: homeInkIcon, rankingInk: rankingInkIcon, classInk: classInkIcon, relationInk: relationInkIcon, likeInk: likeInkIcon, coinInk: coinInkIcon, collectInk: collectInkIcon },
-      updateInfo: null, updateNote: '', updateChecking: false, theme: 'dark', dynamicItems: [], dynamicOffset: '', dynamicMore: true, dynamicLoading: false, dynamicNote: '',
+      updateInfo: null, updateNote: '', updateChecking: false, updateMirror: 'auto', migrateState: null, migrateNote: '', theme: 'dark', dynamicItems: [], dynamicOffset: '', dynamicMore: true, dynamicLoading: false, dynamicNote: '',
       // 评论（评论覆盖面板：scroller 滑动 + 行内子楼）
       replies: [],
       replyPage: 1,
@@ -835,6 +839,7 @@ export default {
     };
   },
   computed: {
+    updateMirrorLabel(){ return this.updateMirror === 'auto' ? '自动 · 点击切换' : (this.updateMirror + ' · 点击切换'); },
     browseTitle(){ if(this.space.open) return this.space.user ? this.space.user.name : 'UP 的空间'; return this.tab==='rcmd'?'发现 · 推荐':this.tab==='hot'?'正在热门':this.tab==='search'?'搜索与探索':this.tab==='dynamic'?'关注动态':this.mineView==='favorites'?'收藏空间':this.mineView==='downloads'?'离线空间':'我的空间';},
     progressRatio() {
       if (this.progressDrag) return this.progressDrag.ratio;
@@ -1073,6 +1078,9 @@ export default {
       this.library = await loadLibrary();
       this.theme = await getJson('bili_theme', 'dark');
       logWarn('[bili] theme loaded=' + this.theme);
+      this.updateMirror = await getPreferredMirror();
+      this.migrateState = await getMigrateState();
+      this.migrateNote = migrateHint(this.migrateState);
       const localLib = await loadLocalLibrary();
       this.watchLater = localLib.later;
       this.offlineItems = await loadOffline();
@@ -2924,13 +2932,26 @@ export default {
       if(this.updateChecking)return;
       this.updateChecking=true;this.updateNote='检查中…';
       try{
-        const r=await fetchLatestRelease();
-        if(!r.ok){this.updateNote='检查失败';return;}
+        const r=await fetchLatestRelease(this.updateMirror);
+        if(!r.ok){this.updateNote='检查失败：'+(r.message||'');return;}
         this.updateInfo=r;
-        this.updateNote=isNewer(r.tag,APP_VERSION)?('发现 '+r.tag):'已是最新';
-        logWarn('[bili] update check latest='+r.tag+' current='+APP_VERSION+' newer='+isNewer(r.tag,APP_VERSION));
+        this.updateNote=isNewer(r.tag,APP_VERSION)?('发现 '+r.tag+' · '+r.mirror):('已是最新 · '+r.mirror);
+        logWarn('[bili] update check latest='+r.tag+' current='+APP_VERSION+' newer='+isNewer(r.tag,APP_VERSION)+' mirror='+r.mirror);
       }catch(e){this.updateNote='检查失败';}
       finally{this.updateChecking=false;}
+    },
+    async openMigrate(){
+      this.migrateState = await getMigrateState();
+      this.migrateNote = migrateHint(this.migrateState);
+      logWarn('[bili] migrate state=' + JSON.stringify(this.migrateState));
+    },
+    async cycleUpdateMirror(){
+      const list = mirrorNames();
+      const i = Math.max(0, list.indexOf(this.updateMirror));
+      this.updateMirror = list[(i + 1) % list.length];
+      await setPreferredMirror(this.updateMirror);
+      this.updateNote = '源已切换';
+      logWarn('[bili] update mirror=' + this.updateMirror);
     },
     toggleTheme(){ this.theme = this.theme==='light' ? 'dark' : 'light'; setJson('bili_theme', this.theme); logWarn('[bili] theme=' + this.theme); },
     async refreshDynamic(){
