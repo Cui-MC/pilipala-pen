@@ -2,17 +2,18 @@ import { httpGet } from './net.js';
 import { getJson, setJson } from './storage.js';
 import { getPlayerModule } from './player.js';
 
-export const APP_VERSION = '1.0.6';
+export const APP_VERSION = '1.0.7';
 const REPO = 'Cui-MC/pilipala-pen';
-// 词典笔到 GitHub 的 DNS 会被劫持；这里登记多个镜像，默认并发竞速，
-// 也可在「我的 → 更新镜像源」里手动指定，成功过的镜像下次自动优先。
+// 词典笔到 GitHub 的 DNS 会被劫持；默认首选 ghfast.top（最快最稳），
+// 它失败时才并发竞速其余镜像；也可在「我的 → 更新镜像源」里手动指定。
 export const UPDATE_MIRRORS = [
-  { name: 'GitHub', api: 'https://api.github.com/repos/' + REPO + '/releases/latest', prefix: '' },
-  { name: 'ghproxy.net', api: 'https://ghproxy.net/https://api.github.com/repos/' + REPO + '/releases/latest', prefix: 'https://ghproxy.net/' },
   { name: 'ghfast.top', api: 'https://ghfast.top/https://api.github.com/repos/' + REPO + '/releases/latest', prefix: 'https://ghfast.top/' },
+  { name: 'ghproxy.net', api: 'https://ghproxy.net/https://api.github.com/repos/' + REPO + '/releases/latest', prefix: 'https://ghproxy.net/' },
   { name: 'gh-proxy.com', api: 'https://gh-proxy.com/https://api.github.com/repos/' + REPO + '/releases/latest', prefix: 'https://gh-proxy.com/' },
-  { name: 'ghproxy.cc', api: 'https://ghproxy.cc/https://api.github.com/repos/' + REPO + '/releases/latest', prefix: 'https://ghproxy.cc/' }
+  { name: 'ghproxy.cc', api: 'https://ghproxy.cc/https://api.github.com/repos/' + REPO + '/releases/latest', prefix: 'https://ghproxy.cc/' },
+  { name: 'GitHub', api: 'https://api.github.com/repos/' + REPO + '/releases/latest', prefix: '' }
 ];
+export const DEFAULT_MIRROR = 'ghfast.top';
 // 向后兼容：旧代码按 MIRRORS 引用同一份镜像表。
 export const MIRRORS = UPDATE_MIRRORS;
 
@@ -50,12 +51,12 @@ export async function getPreferredMirror() {
   const v = await getJson(MIRROR_KEY, null);
   const name = v && v.name;
   if (name && UPDATE_MIRRORS.some((m) => m.name === name)) return name;
-  return 'auto';
+  return DEFAULT_MIRROR;
 }
 
 export async function setPreferredMirror(name) {
   const ok = name && (name === 'auto' || UPDATE_MIRRORS.some((m) => m.name === name));
-  await setJson(MIRROR_KEY, { name: ok ? name : 'auto', at: Date.now() });
+  await setJson(MIRROR_KEY, { name: ok ? name : DEFAULT_MIRROR, at: Date.now() });
 }
 
 // 把 GitHub 原始下载地址映射到指定镜像（无前缀的源原样返回）
@@ -147,12 +148,45 @@ export function downloadAsset(url, dir) {
   });
 }
 
+// 查询已下载文件大小（native player.fileSize）；不可用时返回 -1。
+export async function fileSizeOf(path) {
+  try {
+    const mod = await getPlayerModule();
+    if (!mod || typeof mod.fileSize !== 'function' || !path) return -1;
+    const r = await mod.fileSize(path);
+    return r && r.ok ? Number(r.size) : -1;
+  } catch (e) { return -1; }
+}
+
 // 下载更新包到磁盘（二进制经 QuickJS 字符串会损坏，所以必须走原生 downloadFile）。
-export async function downloadUpdate(url) {
+// total/onProgress 可选：下载期间每 400ms 用 native fileSize 轮询落盘大小，
+// 回调 onProgress(loadedBytes, totalBytes) 驱动更新页进度条。
+export async function downloadUpdate(url, total, onProgress) {
   let last = { ok: false, message: '下载失败' };
+  const report = (loaded) => {
+    if (typeof onProgress !== 'function') return;
+    try { onProgress(Math.max(0, Number(loaded) || 0), Number(total) || 0); } catch (e) {}
+  };
   for (let i = 0; i < UPDATE_SAVE_DIRS.length; i++) {
-    const r = await downloadAsset(url, UPDATE_SAVE_DIRS[i]);
-    if (r && r.ok) return r;
+    const dir = UPDATE_SAVE_DIRS[i];
+    const file = String(dir).replace(/\/+$/, '') + '/' + UPDATE_SAVE_NAME;
+    let timer = null;
+    let stopped = false;
+    if (typeof onProgress === 'function') {
+      const tick = () => {
+        if (stopped) return;
+        fileSizeOf(file).then((sz) => { if (!stopped && sz >= 0) report(sz); });
+      };
+      timer = setInterval(tick, 400);
+      tick();
+    }
+    const r = await downloadAsset(url, dir);
+    stopped = true;
+    if (timer) { clearInterval(timer); timer = null; }
+    if (r && r.ok) {
+      report(total || (await fileSizeOf(r.filePath || file)));
+      return r;
+    }
     last = r || last;
     if (r && r.message === '下载超时') break;
   }
@@ -203,24 +237,29 @@ function checkMirror(m) {
   });
 }
 
-// preferred: 'auto'（默认）或镜像名。并发请求镜像表，返回最先成功的源；
-// 成功源写入 storage，下次 auto 时优先使用，其余镜像仍作为兜底。
+// preferred: 'auto' 或镜像名。默认首选保存的镜像（无记录时为 ghfast.top）：
+// 先单独试它，失败再并发竞速其余镜像；成功源写入 storage 下次优先。
 export function fetchLatestRelease(preferred) {
   return getPreferredMirror().then((saved) => {
     const pref = preferred && preferred !== 'auto' ? preferred : saved;
-    const order = [];
-    const push = (name) => {
-      const m = UPDATE_MIRRORS.find((x) => x.name === name);
-      if (m && !order.some((x) => x.name === m.name)) order.push(m);
-    };
-    if (pref && pref !== 'auto') push(pref);
-    UPDATE_MIRRORS.forEach((m) => push(m.name));
-    return order;
-  }).then((order) => new Promise((resolve) => {
-    let pending = order.length;
+    const first = pref && pref !== 'auto' ? UPDATE_MIRRORS.find((x) => x.name === pref) : null;
+    if (first) {
+      return checkMirror(first).then((r) => {
+        setJson(MIRROR_KEY, { name: r.mirror, at: Date.now() });
+        return r;
+      }).catch(() => raceMirrors(UPDATE_MIRRORS.filter((x) => x.name !== first.name)));
+    }
+    return raceMirrors(UPDATE_MIRRORS);
+  });
+}
+
+function raceMirrors(list) {
+  return new Promise((resolve) => {
+    let pending = list.length;
     let done = false;
     let last = '网络请求失败';
-    order.forEach((m) => {
+    if (!pending) { resolve({ ok: false, message: last }); return; }
+    list.forEach((m) => {
       checkMirror(m).then((r) => {
         if (done) return;
         done = true;
@@ -232,7 +271,7 @@ export function fetchLatestRelease(preferred) {
         if (--pending === 0) resolve({ ok: false, message: last });
       });
     });
-  }));
+  });
 }
 
 // 把发布说明 Markdown 切成逐行文本（Falcon 的 <text> 内容里有换行会整块不渲染，

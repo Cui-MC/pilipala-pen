@@ -2727,6 +2727,23 @@ static JSValue js_installAmr(JSContext *ctx, JSValueConst t, int n, JSValueConst
     return r;
 }
 
+/* fileSize(path)：返回文件字节数（不存在/失败 size=-1），更新页下载进度轮询用。 */
+static JSValue js_fileSize(JSContext *ctx, JSValueConst t, int n, JSValueConst *a) {
+    (void)t;
+    JSValue r = JS_NewObject(ctx);
+    const char *path = NULL;
+    long long sz = -1;
+    if (n >= 1 && !JS_IsUndefined(a[0]) && !JS_IsNull(a[0])) path = JS_ToCString(ctx, a[0]);
+    if (path && path[0] == '/' && !strstr(path, "..")) {
+        struct stat st;
+        if (stat(path, &st) == 0 && S_ISREG(st.st_mode)) sz = (long long)st.st_size;
+    }
+    if (path) JS_FreeCString(ctx, path);
+    mk_bool(ctx, "ok", sz >= 0 ? 1 : 0, r);
+    mk_int(ctx, "size", (long)sz, r);
+    return r;
+}
+
 static JSValue js_setDanmaku(JSContext *ctx, JSValueConst t, int n, JSValueConst *a) {
     JSValue r = JS_NewObject(ctx);
     const char *text = NULL;
@@ -2792,6 +2809,8 @@ static int player_module_init(JSContext *ctx, JSModuleDef *m) {
     JS_SetModuleExport(ctx, m, "readLegacyPreferences", JS_NewCFunction(ctx, js_readLegacyPreferences, "readLegacyPreferences", 0));
     JS_SetPropertyStr(ctx, def, "installAmr", JS_NewCFunction(ctx, js_installAmr, "installAmr", 1));
     JS_SetModuleExport(ctx, m, "installAmr", JS_NewCFunction(ctx, js_installAmr, "installAmr", 1));
+    JS_SetPropertyStr(ctx, def, "fileSize", JS_NewCFunction(ctx, js_fileSize, "fileSize", 1));
+    JS_SetModuleExport(ctx, m, "fileSize", JS_NewCFunction(ctx, js_fileSize, "fileSize", 1));
     JS_SetPropertyStr(ctx, def, "setDanmaku", JS_NewCFunction(ctx, js_setDanmaku, "setDanmaku", 1));
     JS_SetModuleExport(ctx, m, "setDanmaku", JS_NewCFunction(ctx, js_setDanmaku, "setDanmaku", 1));
     JS_SetPropertyStr(ctx, def, "setDanmakuOn", JS_NewCFunction(ctx, js_setDanmakuOn, "setDanmakuOn", 1));
@@ -2827,6 +2846,7 @@ static JSModuleDef *player_module_load(JSContext *ctx, const char *moduleName) {
         JS_AddModuleExport(ctx, m, "cacheCancel");
         JS_AddModuleExport(ctx, m, "readLegacyPreferences");
         JS_AddModuleExport(ctx, m, "installAmr");
+        JS_AddModuleExport(ctx, m, "fileSize");
         JS_AddModuleExport(ctx, m, "setDanmaku");
         JS_AddModuleExport(ctx, m, "setDanmakuOn");
         JS_AddModuleExport(ctx, m, "clearDanmaku");

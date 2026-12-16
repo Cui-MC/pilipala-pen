@@ -20,6 +20,10 @@
           </scroller>
         </div>
         <div class="upd-right">
+          <div v-if="updStage === 'downloading'" class="upd-prog">
+            <div class="upd-prog-track" :class="theme==='light' ? 'l-upd-prog-track' : ''"><div class="upd-prog-fill" :style="{width: updProgW + 'px'}"></div></div>
+            <text class="upd-prog-text" :class="theme==='light' ? 'l-upd-prog-text' : ''">{{ updProgText }}</text>
+          </div>
           <template v-if="updStage === 'ready'">
             <div class="upd-btn upd-btn-main" :class="theme==='light' ? 'l-upd-btn-main' : ''" @click="onUpdInstall"><text class="upd-btn-t-main" :class="theme==='light' ? 'l-upd-btn-t-main' : ''">立即更新</text></div>
             <div class="upd-btn" :class="theme==='light' ? 'l-upd-btn' : ''" @click="closeUpdatePage"><text class="upd-btn-t" :class="theme==='light' ? 'l-upd-btn-t' : ''">暂不更新</text></div>
@@ -871,7 +875,7 @@ export default {
       qr: { state: 'idle', rows: [], size: 0, seconds: 180, message: '准备中…', key: '' },
       qrMode: 'tv',
       icons: { home: homeIcon, ranking: rankingIcon, class: classIcon, relation: relationIcon, like: likeIcon, coin: coinIcon, collect: collectIcon, homeInk: homeInkIcon, rankingInk: rankingInkIcon, classInk: classInkIcon, relationInk: relationInkIcon, likeInk: likeInkIcon, coinInk: coinInkIcon, collectInk: collectInkIcon },
-      updateInfo: null, updateNote: '', updateChecking: false, updateInstalling: false, updateMirror: 'auto', updateOpen: false, updStage: 'idle', updRelease: null, updLines: [], updMessage: '', updTip: '', migrateState: null, migrateNote: '', theme: 'dark', dynamicItems: [], dynamicOffset: '', dynamicMore: true, dynamicLoading: false, dynamicNote: '',
+      updateInfo: null, updateNote: '', updateChecking: false, updateInstalling: false, updateMirror: 'ghfast.top', updateOpen: false, updStage: 'idle', updRelease: null, updLines: [], updMessage: '', updTip: '', updLoaded: 0, updTotal: 0, migrateState: null, migrateNote: '', theme: 'dark', dynamicItems: [], dynamicOffset: '', dynamicMore: true, dynamicLoading: false, dynamicNote: '',
       // 评论（评论覆盖面板：scroller 滑动 + 行内子楼）
       replies: [],
       replyPage: 1,
@@ -888,6 +892,8 @@ export default {
   computed: {
     updateMirrorLabel(){ return this.updateMirror === 'auto' ? '自动 · 点击切换' : (this.updateMirror + ' · 点击切换'); },
     updHead(){ const st=this.updStage; if(st==='checking')return '正在检查更新…'; if(st==='latest')return '已是最新版本 · v'+APP_VERSION; if(st==='downloading')return '正在下载新版本…'; if(st==='installing')return '正在安装…'; if(st==='done')return '安装完成'; if(st==='error')return '检查更新失败'; return this.updRelease?('发现新版本 '+this.updRelease.tag):'检查更新'; },
+    updProgW(){ const t=Number(this.updTotal)||0; const l=Number(this.updLoaded)||0; const p=t>0?Math.min(1, l/t):0; return Math.max(0, Math.round(240*p)); },
+    updProgText(){ const t=Number(this.updTotal)||0; const l=Number(this.updLoaded)||0; const p=t>0?Math.min(100, Math.round(100*l/t)):0; return '下载中 ' + p + '%' + (t>0?(' · ' + Math.round(l/1024) + ' / ' + Math.round(t/1024) + ' KB'):''); },
     updShowMeta(){ const st=this.updStage; return st==='ready'||st==='downloading'||st==='installing'||st==='done'; },
     updSizeText(){ const r=this.updRelease; if(!r)return ''; const a=pickUpdateAsset(r, this.wideScreen?960:800); return a&&a.size>0?(a.size/1024).toFixed(0)+' KB':''; },
     updBusy(){ const st=this.updStage; return st==='checking'||st==='downloading'||st==='installing'; },
@@ -3224,10 +3230,12 @@ export default {
       if(mapped) urls.push(mapped);
       if(asset.url && urls.indexOf(asset.url) < 0) urls.push(asset.url);
       this.updStage = 'downloading'; this.updMessage = '正在下载 ' + r.tag + ' 安装包，请勿关闭应用…'; this.updTip = '';
+      this.updLoaded = 0; this.updTotal = Number(asset.size) || 0;
       try{
         let dl = null;
         for(let i = 0; i < urls.length; i++){
-          dl = await downloadUpdate(urls[i]);
+          this.updLoaded = 0;
+          dl = await downloadUpdate(urls[i], asset.size || 0, (loaded, total) => { this.updLoaded = loaded; if(total > 0) this.updTotal = total; });
           if(dl && dl.ok) break;
           if(i === 0 && urls.length > 1) this.updTip = '镜像下载失败，尝试直连 GitHub…';
         }
