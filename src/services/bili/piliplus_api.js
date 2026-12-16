@@ -13,6 +13,7 @@ export const API = {
   triple: '/x/web-interface/archive/like/triple',
   like: '/x/web-interface/archive/like', coin: '/x/web-interface/coin/add',
   spaceInfo: '/x/space/wbi/acc/info', spaceArc: '/x/space/wbi/arc/search',
+  spaceDynamic: '/x/polymer/web-dynamic/v1/feed/space',
   history: '/x/web-interface/history/cursor', heartbeat: '/x/click-interface/web/heartbeat',
   later: '/x/v2/history/toview/web', laterAdd: '/x/v2/history/toview/add', laterDelete: '/x/v2/history/toview/v2/dels'
 };

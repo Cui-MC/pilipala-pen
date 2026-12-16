@@ -9,6 +9,19 @@ import { normalizeCover, stripHtml } from '../feed.js';
 export const SPACE_PAGE_SIZE = 10;
 const BV_RE = /^BV[0-9A-Za-z]{10}$/;
 
+// 空间页标签：动态 / 最新 / 最多收藏 / 观看历史（观看历史仅自己的空间显示）
+export const SPACE_TABS = [
+  { id: 'dynamic', label: '动态' },
+  { id: 'pubdate', label: '最新' },
+  { id: 'stow', label: '最多收藏' },
+  { id: 'history', label: '观看历史' }
+];
+
+// 投稿排序：pubdate 最新 / stow 最多收藏
+export function normalizeSpaceOrder(order) {
+  return order === 'stow' ? 'stow' : 'pubdate';
+}
+
 function num(v) {
   const n = Math.floor(Number(v));
   return isFinite(n) && n > 0 ? n : 0;
@@ -86,7 +99,7 @@ export async function fetchSpaceInfo(client, mid) {
   return { ok: true, user: user, ms: r.ms };
 }
 
-export async function fetchSpaceVideos(client, mid, page) {
+export async function fetchSpaceVideos(client, mid, page, order) {
   const id = num(mid);
   if (!(id > 0)) return { ok: false, message: '缺少用户 id' };
   const pn = Math.max(1, Math.floor(Number(page) || 1));
@@ -94,7 +107,7 @@ export async function fetchSpaceVideos(client, mid, page) {
     mid: id,
     ps: SPACE_PAGE_SIZE,
     pn: pn,
-    order: 'pubdate',
+    order: normalizeSpaceOrder(order),
     platform: 'web',
     web_location: 1550101
   });
@@ -105,4 +118,70 @@ export async function fetchSpaceVideos(client, mid, page) {
   const count = num(d.page && d.page.count);
   const noMore = items.length === 0 || (count > 0 && pn * SPACE_PAGE_SIZE >= count);
   return { ok: true, items: items, page: pn, count: count, noMore: noMore, ms: r.ms };
+}
+
+// 空间动态条目：视频动态带 bvid 可播放，文字/图文动态只显示标题与封面。
+export function normalizeSpaceDynamic(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const mods = raw.modules || {};
+  const author = mods.module_author || {};
+  const dyn = mods.module_dynamic || {};
+  const major = dyn.major || {};
+  const orig = raw.orig || null;
+  const origMods = orig && orig.modules ? orig.modules : {};
+  const origDyn = origMods.module_dynamic || {};
+  const origMajor = origDyn.major || {};
+  const arc = major.archive || origMajor.archive || null;
+  const descText = stripHtml((dyn.desc && dyn.desc.text) || (origDyn.desc && origDyn.desc.text) || '').slice(0, 120);
+  const up = stripHtml(author.name || '');
+  const time = typeof author.pub_time === 'string' ? author.pub_time : '';
+  if (arc && typeof arc === 'object') {
+    const bvid = typeof arc.bvid === 'string' ? arc.bvid.trim() : '';
+    if (BV_RE.test(bvid)) {
+      return {
+        kind: 'video',
+        bvid: bvid,
+        title: stripHtml(arc.title || '') || descText || '动态视频',
+        cover: normalizeCover(arc.cover || ''),
+        up: up,
+        time: time,
+        duration: typeof arc.duration_text === 'string' ? arc.duration_text : '',
+        durationSec: parseLength(arc.duration_text)
+      };
+    }
+  }
+  const opus = major.opus || origMajor.opus || null;
+  const art = major.article || origMajor.article || null;
+  const opusTitle = opus ? stripHtml(opus.title || '') : (art ? stripHtml(art.title || '') : '');
+  let pic = '';
+  if (opus && Array.isArray(opus.pics) && opus.pics[0]) pic = opus.pics[0].url || '';
+  else if (art && Array.isArray(art.covers) && art.covers[0]) pic = art.covers[0];
+  else if (author.face) pic = author.face;
+  const title = opusTitle || descText;
+  if (!title && !pic) return null;
+  return {
+    kind: 'dynamic',
+    bvid: '',
+    title: title || '发布了一条动态',
+    cover: normalizeCover(pic || ''),
+    up: up,
+    time: time,
+    duration: '',
+    durationSec: 0
+  };
+}
+
+// 空间动态分页（/x/polymer/web-dynamic/v1/feed/space，offset 游标）
+export async function fetchSpaceDynamics(client, mid, offset) {
+  const id = num(mid);
+  if (!(id > 0)) return { ok: false, message: '缺少用户 id' };
+  const q = { host_mid: id, timezone_offset: -480 };
+  if (offset) q.offset = String(offset);
+  const r = await client.request(API.spaceDynamic, q);
+  if (!r || !r.ok) return r || { ok: false, message: '动态请求失败' };
+  const d = r.data || {};
+  const rawList = Array.isArray(d.items) ? d.items : [];
+  const items = rawList.map(normalizeSpaceDynamic).filter(Boolean);
+  const off = String(d.offset || '');
+  return { ok: true, items: items, offset: off, noMore: !d.has_more || !off || items.length === 0 };
 }

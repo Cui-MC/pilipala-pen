@@ -235,6 +235,10 @@ async function main() {
       parseLength,
       fetchSpaceInfo,
       fetchSpaceVideos,
+      normalizeSpaceOrder,
+      normalizeSpaceDynamic,
+      fetchSpaceDynamics,
+      SPACE_TABS,
       SPACE_PAGE_SIZE
     } = await import('../src/services/bili/space.js');
     const u = normalizeSpaceUser({
@@ -309,6 +313,50 @@ async function main() {
     assert.strictEqual(calls[0].path, '/x/space/wbi/arc/search');
     assert.strictEqual(calls[0].params.mid, 42);
     assert.strictEqual(calls[0].params.pn, 1);
+    assert.strictEqual(calls[0].params.order, 'pubdate');
+    await fetchSpaceVideos(fake, 42, 2, 'stow');
+    assert.strictEqual(calls[1].params.order, 'stow');
+    assert.strictEqual(normalizeSpaceOrder('stow'), 'stow');
+    assert.strictEqual(normalizeSpaceOrder('click'), 'pubdate');
+    assert.strictEqual(SPACE_TABS.length, 4);
+    assert.deepStrictEqual(SPACE_TABS.map((t) => t.label), ['动态', '最新', '最多收藏', '观看历史']);
+    const dv = normalizeSpaceDynamic({
+      modules: {
+        module_author: { name: 'UP甲', pub_time: '2小时前' },
+        module_dynamic: {
+          desc: { text: '<b>转发视频</b>' },
+          major: { archive: { bvid: 'BV1xx411c7mD', title: '动态视频', cover: '//i0.hdslb.com/c.jpg', duration_text: '03:44' } }
+        }
+      }
+    });
+    assert.strictEqual(dv.kind, 'video');
+    assert.strictEqual(dv.title, '动态视频');
+    assert.strictEqual(dv.cover, 'http://i0.hdslb.com/c.jpg');
+    assert.strictEqual(dv.durationSec, 224);
+    assert.strictEqual(dv.up, 'UP甲');
+    const dt = normalizeSpaceDynamic({
+      modules: {
+        module_author: { name: 'UP甲', face: '//i0.hdslb.com/f.jpg' },
+        module_dynamic: { desc: { text: '<b>一条文字动态</b>' }, major: {} }
+      }
+    });
+    assert.strictEqual(dt.kind, 'dynamic');
+    assert.strictEqual(dt.title, '一条文字动态');
+    assert.strictEqual(dt.bvid, '');
+    assert.strictEqual(normalizeSpaceDynamic(null), null);
+    const dynCalls = [];
+    const dynFake = {
+      request: async (path, q) => {
+        dynCalls.push({ path: path, q: q });
+        return { ok: true, data: { items: [{ id_str: '1', modules: { module_author: { name: 'a' }, module_dynamic: { desc: { text: 'hi' }, major: {} } } }], offset: 'abc', has_more: true } };
+      }
+    };
+    const dr = await fetchSpaceDynamics(dynFake, 7, '');
+    assert.ok(dr.ok && dr.items.length === 1 && dr.offset === 'abc' && dr.noMore === false);
+    assert.strictEqual(dynCalls[0].path, '/x/polymer/web-dynamic/v1/feed/space');
+    assert.strictEqual(dynCalls[0].q.host_mid, 7);
+    const dr2 = await fetchSpaceDynamics(dynFake, 7, 'abc');
+    assert.strictEqual(dynCalls[1].q.offset, 'abc');
   });
   test('X7画布：原生像素居中，X5保持零偏移', async () => {
     const { pageInsetsForScreen } = await import('../src/services/screen.js');

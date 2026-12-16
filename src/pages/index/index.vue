@@ -34,7 +34,7 @@
           <text class="ctrl-text" :class="theme==='light' ? 'l-ctrl-text' : ''">返回列表</text>
         </div>
         <div class="ctrl ctrl-main" @click="onTogglePlay" :class="theme==='light' ? 'l-ctrl l-ctrl-main' : ''">
-          <text class="ctrl-text" :class="theme==='light' ? 'l-ctrl-text' : ''">{{ btnText }}</text>
+          <text class="ctrl-text" :class="(theme==='light' ? 'l-ctrl-text ' : '') + 'ctrl-main-text'">{{ btnText }}</text>
         </div>
         <!-- 播放时间与触摸进度条 -->
         <text class="bar-time" :class="theme==='light' ? 'l-bar-time' : ''">{{ timeText }}</text>
@@ -70,7 +70,12 @@
           </div>
         </div>
         <div v-else class="space-loading"><text class="space-loading-text" :class="theme==='light' ? 'l-space-loading-text' : ''">{{ space.state === 'loading' ? '用户信息加载中…' : (space.note || '用户信息加载失败') }}</text></div>
-        <div v-for="it in space.videos" :key="'sp' + it.bvid" class="vrow" @click="onPlayItem(it)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')">
+        <div v-if="space.user" class="space-tabs">
+          <div v-for="t in spaceTabs" :key="t.id" class="space-tab" :class="(space.tab === t.id ? 'space-tab-on' : '') + (theme==='light' ? (space.tab === t.id ? ' l-space-tab-on' : ' l-space-tab') : '')" @click="switchSpaceTab(t.id)">
+            <text class="space-tab-text" :class="(space.tab === t.id ? 'space-tab-text-on' : '') + (theme==='light' ? (space.tab === t.id ? ' l-space-tab-text-on' : ' l-space-tab-text') : '')">{{ t.label }}</text>
+          </div>
+        </div>
+        <div v-for="it in spaceList" :key="'sp' + (it.bvid || it.title)" class="vrow" @click="onSpaceItem(it)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')">
           <image class="thumb" :src="netMode==='offline' ? '' : it.cover" :width="100" :height="56"></image>
           <div class="vinfo">
             <text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ it.title }}</text>
@@ -78,12 +83,12 @@
           </div>
         </div>
         <div v-if="space.user && space.note" class="space-loading"><text class="space-loading-text" :class="theme==='light' ? 'l-space-loading-text' : ''">{{ space.note }}</text></div>
-        <div v-if="space.videos.length" class="more-row" :class="wideScreen ? 'wide-more-row' : ''">
-          <div class="more-half" @click="loadSpacePage(space.page + 1, true)" :class="(theme==='light' ? 'l-more-half' : '') + (wideScreen ? ' wide-more-half' : '')">
-            <text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">{{ space.noMore ? '已全部加载' : space.loadingMore ? '加载中…' : '加载更多投稿' }}</text>
+        <div v-if="spaceList.length" class="more-row" :class="wideScreen ? 'wide-more-row' : ''">
+          <div class="more-half" @click="loadSpaceMore" :class="(theme==='light' ? 'l-more-half' : '') + (wideScreen ? ' wide-more-half' : '')">
+            <text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">{{ spaceMoreText }}</text>
           </div>
         </div>
-        <div v-else-if="space.state === 'ready' && space.videos.length === 0" class="empty"><text class="empty-text" :class="theme==='light' ? 'l-empty-text' : ''">{{ space.note || 'TA 还没有投稿' }}</text></div>
+        <div v-else-if="space.state === 'ready' && spaceList.length === 0 && !space.note" class="empty"><text class="empty-text" :class="theme==='light' ? 'l-empty-text' : ''">{{ spaceEmptyText }}</text></div>
       </scroller>
 
       <scroller v-else-if="tab === 'rcmd' || tab === 'hot'" class="list" :class="wideScreen ? 'wide-list' : ''">
@@ -618,7 +623,7 @@ import {
 } from '../../services/feed.js';
 import { pageInsetsForScreen, videoLetterboxMasks } from '../../services/screen.js';
 import { nextPlaybackItem } from '../../services/playback_policy.js';
-import { fetchSpaceInfo, fetchSpaceVideos } from '../../services/bili/space.js';
+import { fetchSpaceInfo, fetchSpaceVideos, fetchSpaceDynamics, normalizeSpaceOrder, SPACE_TABS } from '../../services/bili/space.js';
 import { touchX, draggedRatio } from '../../services/progress.js';
 import { fetchAccountStats, fetchFavoriteFolders, fetchFavoriteVideos, fetchFavoriteStates, changeFavorite } from '../../services/bili/account.js';
 import { fetchChapters } from '../../services/bili/playback.js';
@@ -817,7 +822,7 @@ export default {
       // 登录 / 扫码
       mineView: 'info',
       // UP 主页：从视频卡 UP 名或播放页进入
-      space: { open: false, mid: 0, state: 'idle', note: '', user: null, videos: [], page: 1, noMore: false, loadingMore: false, epoch: 0 },
+      space: { open: false, mid: 0, state: 'idle', note: '', user: null, videos: [], page: 1, noMore: false, loadingMore: false, epoch: 0, tab: 'pubdate', videosOrder: 'pubdate', dynItems: [], dynOffset: '', dynNoMore: false, historyItems: [], historyCursor: {}, historyNoMore: false },
       browseReturn: null,
       profile: null,
       profileStatus: '',
@@ -841,6 +846,34 @@ export default {
   computed: {
     updateMirrorLabel(){ return this.updateMirror === 'auto' ? '自动 · 点击切换' : (this.updateMirror + ' · 点击切换'); },
     browseTitle(){ if(this.space.open) return this.space.user ? this.space.user.name : 'UP 的空间'; return this.tab==='rcmd'?'发现 · 推荐':this.tab==='hot'?'正在热门':this.tab==='search'?'搜索与探索':this.tab==='dynamic'?'关注动态':this.mineView==='favorites'?'收藏空间':this.mineView==='downloads'?'离线空间':'我的空间';},
+    spaceTabs() {
+      const login = this.session && this.session.login;
+      const self = !!(login && Number(login.mid) === Number(this.space.mid));
+      const out = [];
+      for (let i = 0; i < SPACE_TABS.length; i++) {
+        if (SPACE_TABS[i].id !== 'history' || self) out.push(SPACE_TABS[i]);
+      }
+      return out;
+    },
+    spaceList() {
+      const s = this.space;
+      if (s.tab === 'dynamic') return s.dynItems;
+      if (s.tab === 'history') return s.historyItems;
+      return s.videos;
+    },
+    spaceMoreText() {
+      const s = this.space;
+      if (s.loadingMore) return '加载中…';
+      if (s.tab === 'dynamic') return s.dynNoMore ? '已全部加载' : '加载更多动态';
+      if (s.tab === 'history') return s.historyNoMore ? '已全部加载' : '加载更多历史';
+      return s.noMore ? '已全部加载' : '加载更多投稿';
+    },
+    spaceEmptyText() {
+      const s = this.space;
+      if (s.tab === 'dynamic') return 'TA 还没有发布动态';
+      if (s.tab === 'history') return '还没有观看历史';
+      return 'TA 还没有投稿';
+    },
     progressRatio() {
       if (this.progressDrag) return this.progressDrag.ratio;
       const s = this.play.session;
@@ -1028,8 +1061,23 @@ export default {
       if (c) parts.push(c + '播放');
       if (it.comment) parts.push(it.comment + '评论');
       if (it.duration) parts.push(it.duration);
+      else if (it.durationSec) parts.push(formatDuration(it.durationSec));
       if (it.date) parts.push(it.date);
+      if (it.up && !it.date) parts.push(it.up);
+      if (it.time) parts.push(it.time);
+      if (it.at) parts.push(this.formatShortTime(it.at));
+      if (it.progress) parts.push('看到 ' + formatDuration(Math.floor(it.progress / 1000)));
       return parts.join(' · ');
+    },
+    formatShortTime(ms) {
+      const n = Number(ms) || 0;
+      if (!(n > 0)) return '';
+      const d = new Date(n);
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const dd = String(d.getDate()).padStart(2, '0');
+      const hh = String(d.getHours()).padStart(2, '0');
+      const mi = String(d.getMinutes()).padStart(2, '0');
+      return mm + '-' + dd + ' ' + hh + ':' + mi;
     },
     // 模板不能直接用模块导入 → 方法转发（图文/直播卡片计数展示）
     formatCount(n) {
@@ -2692,6 +2740,14 @@ export default {
       s.page = 1;
       s.noMore = false;
       s.loadingMore = false;
+      s.tab = 'pubdate';
+      s.videosOrder = 'pubdate';
+      s.dynItems = [];
+      s.dynOffset = '';
+      s.dynNoMore = false;
+      s.historyItems = [];
+      s.historyCursor = {};
+      s.historyNoMore = false;
       this.browseReturn = { tab: this.tab, mineView: this.mineView };
       this.statusText = '加载 UP 主页…';
       const epoch = s.epoch;
@@ -2719,7 +2775,9 @@ export default {
       if (more) s.loadingMore = true;
       else s.state = 'loading';
       try {
-        const r = await fetchSpaceVideos(this.client, s.mid, pn);
+        const order = normalizeSpaceOrder(s.tab);
+        s.videosOrder = order;
+        const r = await fetchSpaceVideos(this.client, s.mid, pn, order);
         if (epoch !== s.epoch || gen !== this.gen || !s.open) return;
         if (!r.ok) {
           s.note = r.message || '投稿加载失败';
@@ -2734,6 +2792,77 @@ export default {
       } finally {
         if (more) s.loadingMore = false;
       }
+    },
+    async switchSpaceTab(tab) {
+      const s = this.space;
+      if (!s.open || !s.user || s.tab === tab) return;
+      s.tab = tab;
+      s.note = '';
+      s.loadingMore = false;
+      if (tab === 'dynamic') {
+        if (!s.dynItems.length && !s.dynNoMore) await this.loadSpaceDynamic(false);
+      } else if (tab === 'history') {
+        if (!s.historyItems.length && !s.historyNoMore) await this.loadSpaceHistory(false);
+      } else if (s.videosOrder !== tab) {
+        s.videos = [];
+        s.page = 1;
+        s.noMore = false;
+        await this.loadSpacePage(1, false);
+      }
+    },
+    async loadSpaceMore() {
+      const s = this.space;
+      if (!s.open || s.loadingMore) return;
+      if (s.tab === 'dynamic') { if (!s.dynNoMore) await this.loadSpaceDynamic(true); }
+      else if (s.tab === 'history') { if (!s.historyNoMore) await this.loadSpaceHistory(true); }
+      else if (!s.noMore) await this.loadSpacePage(s.page + 1, true);
+    },
+    async loadSpaceDynamic(more) {
+      const s = this.space;
+      if (more && (s.loadingMore || s.dynNoMore)) return;
+      const epoch = s.epoch;
+      const gen = this.gen;
+      if (!more) s.state = 'loading';
+      s.loadingMore = true;
+      try {
+        const r = await fetchSpaceDynamics(this.client, s.mid, more ? s.dynOffset : '');
+        if (epoch !== s.epoch || gen !== this.gen || !s.open) return;
+        if (!r.ok) { s.note = r.message || '动态加载失败'; if (!more) s.state = 'error'; return; }
+        s.note = '';
+        s.state = 'ready';
+        s.dynOffset = r.offset;
+        s.dynNoMore = !!r.noMore;
+        s.dynItems = more ? s.dynItems.concat(r.items) : r.items;
+      } finally {
+        s.loadingMore = false;
+      }
+    },
+    async loadSpaceHistory(more) {
+      const s = this.space;
+      if (more && (s.loadingMore || s.historyNoMore)) return;
+      if (this.netMode !== 'account') { s.note = '观看历史需要账号模式登录'; return; }
+      const epoch = s.epoch;
+      const gen = this.gen;
+      if (!more) s.state = 'loading';
+      s.loadingMore = true;
+      try {
+        const r = await this.cloud().history(more ? (s.historyCursor || {}) : {});
+        if (epoch !== s.epoch || gen !== this.gen || !s.open) return;
+        if (!r.ok) { s.note = r.message || '观看历史加载失败'; if (!more) s.state = 'error'; return; }
+        s.note = '';
+        s.state = 'ready';
+        s.historyItems = more ? s.historyItems.concat(r.items) : r.items;
+        s.historyCursor = r.cursor || {};
+        const c = r.cursor || {};
+        s.historyNoMore = !(c.view_at && s.historyItems.length && r.items.length);
+      } finally {
+        s.loadingMore = false;
+      }
+    },
+    onSpaceItem(it) {
+      if (!it) return;
+      if (it.bvid) { this.onPlayItem(it); return; }
+      if (it.kind === 'dynamic' && it.title) this.statusText = it.title;
     },
     closeSpace() {
       const s = this.space;
