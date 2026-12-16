@@ -3195,7 +3195,7 @@ export default {
         const r=await fetchLatestRelease(this.updateMirror);
         if(!r.ok){this.updateNote='检查失败：'+(r.message||'');return;}
         this.updateInfo=r;
-        this.updateNote=isNewer(r.tag,APP_VERSION)?('发现 '+r.tag+' · 点此下载安装'):('已是最新 · '+r.mirror);
+        this.updateNote=isNewer(r.tag,APP_VERSION)?('发现 '+r.tag+' · 点此下载安装'):'已是最新';
         logWarn('[bili] update check latest='+r.tag+' current='+APP_VERSION+' newer='+isNewer(r.tag,APP_VERSION)+' mirror='+r.mirror);
       }catch(e){this.updateNote='检查失败';}
       finally{this.updateChecking=false;}
@@ -3213,7 +3213,7 @@ export default {
         this.updateInfo = r;
         this.updRelease = r;
         this.updLines = bodyLines(r.notes);
-        this.updTip = '更新源：' + r.mirror;
+        this.updTip = '下载源：' + this.updateMirror;
         if(isNewer(r.tag, APP_VERSION)){ this.updStage = 'ready'; this.updMessage = '新版本 ' + r.tag + ' 已发布，点击「立即更新」下载安装。'; }
         else { this.updStage = 'latest'; this.updMessage = '当前已是最新版本，无需更新。'; }
         logWarn('[bili] update page latest=' + r.tag + ' current=' + APP_VERSION + ' newer=' + isNewer(r.tag, APP_VERSION) + ' mirror=' + r.mirror);

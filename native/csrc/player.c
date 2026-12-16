@@ -2805,15 +2805,16 @@ static JSValue js_startDownload(JSContext *ctx, JSValueConst t, int n, JSValueCo
     unlink(dest);
     if (use_curl) {
         argv[ac++] = (char *)(access("/bin/curl", X_OK) == 0 ? "/bin/curl" : "/usr/bin/curl");
-        argv[ac++] = (char *)"-L"; argv[ac++] = (char *)"-sS";
-        argv[ac++] = (char *)"--connect-timeout"; argv[ac++] = (char *)"12";
-        argv[ac++] = (char *)"--max-time"; argv[ac++] = (char *)"90";
+        argv[ac++] = (char *)"-f"; argv[ac++] = (char *)"-L"; argv[ac++] = (char *)"-sS";
+        argv[ac++] = (char *)"--connect-timeout"; argv[ac++] = (char *)"8";
+        argv[ac++] = (char *)"--max-time"; argv[ac++] = (char *)"25";
         argv[ac++] = (char *)"-o"; argv[ac++] = dest;
         argv[ac++] = url; argv[ac] = NULL;
     } else if (access("/bin/wget", X_OK) == 0 || access("/usr/bin/wget", X_OK) == 0) {
         argv[ac++] = (char *)(access("/bin/wget", X_OK) == 0 ? "/bin/wget" : "/usr/bin/wget");
         argv[ac++] = (char *)"-O"; argv[ac++] = dest;
-        argv[ac++] = (char *)"-T"; argv[ac++] = (char *)"90";
+        argv[ac++] = (char *)"-T"; argv[ac++] = (char *)"25";
+        argv[ac++] = (char *)"--tries=1";
         argv[ac++] = url; argv[ac] = NULL;
     } else {
         JS_FreeCString(ctx, url); JS_FreeCString(ctx, dest);
@@ -2865,6 +2866,63 @@ static JSValue js_downloadStatus(JSContext *ctx, JSValueConst t, int n, JSValueC
     mk_int(ctx, "rc", (long)g_dl_rc, r);
     mk_int(ctx, "size", (long)sz, r);
     mk_str(ctx, "dest", g_dl_dest, r);
+    return r;
+}
+
+/* cancelDownload()：终止进行中的原生下载（检查更新逐源尝试时超时放弃用）。*/
+static JSValue js_cancelDownload(JSContext *ctx, JSValueConst t, int n, JSValueConst *a) {
+    JSValue r = JS_NewObject(ctx);
+    int killed = 0;
+    (void)t; (void)n; (void)a;
+    if (g_dl_pid > 0) {
+        int st = 0;
+        pid_t w = waitpid(g_dl_pid, &st, WNOHANG);
+        if (w == 0) {
+            if (kill(g_dl_pid, SIGTERM) == 0) killed = 1;
+            waitpid(g_dl_pid, &st, 0);
+        }
+        g_dl_pid = 0;
+    }
+    mk_bool(ctx, "ok", 1, r);
+    mk_bool(ctx, "killed", killed, r);
+    return r;
+}
+
+/* readText(path)：读取 /tmp、/userdisk、/userdata 下的小文本文件（<=1MB），
+ * 供更新检查把原生 curl 下载的 release JSON 读回 JS。 */
+static JSValue js_readText(JSContext *ctx, JSValueConst t, int n, JSValueConst *a) {
+    JSValue r = JS_NewObject(ctx);
+    const char *path = NULL;
+    (void)t;
+    if (n >= 1 && !JS_IsUndefined(a[0]) && !JS_IsNull(a[0])) path = JS_ToCString(ctx, a[0]);
+    if (path && dl_path_ok(path)) {
+        FILE *f = fopen(path, "rb");
+        if (f) {
+            fseek(f, 0, SEEK_END);
+            long sz = ftell(f);
+            fseek(f, 0, SEEK_SET);
+            if (sz >= 0 && sz <= 1048576) {
+                char *buf = (char *)malloc((size_t)sz + 1);
+                if (buf) {
+                    size_t rd = fread(buf, 1, (size_t)sz, f);
+                    if (rd == (size_t)sz) {
+                        fclose(f);
+                        mk_bool(ctx, "ok", 1, r);
+                        JS_SetPropertyStr(ctx, r, "text", JS_NewStringLen(ctx, buf, (size_t)sz));
+                        mk_int(ctx, "size", (long)sz, r);
+                        free(buf);
+                        if (path) JS_FreeCString(ctx, path);
+                        return r;
+                    }
+                    free(buf);
+                }
+            }
+            fclose(f);
+        }
+    }
+    if (path) JS_FreeCString(ctx, path);
+    mk_bool(ctx, "ok", 0, r);
+    mk_str(ctx, "error", "读取失败", r);
     return r;
 }
 
@@ -2939,6 +2997,10 @@ static int player_module_init(JSContext *ctx, JSModuleDef *m) {
     JS_SetModuleExport(ctx, m, "startDownload", JS_NewCFunction(ctx, js_startDownload, "startDownload", 2));
     JS_SetPropertyStr(ctx, def, "downloadStatus", JS_NewCFunction(ctx, js_downloadStatus, "downloadStatus", 0));
     JS_SetModuleExport(ctx, m, "downloadStatus", JS_NewCFunction(ctx, js_downloadStatus, "downloadStatus", 0));
+    JS_SetPropertyStr(ctx, def, "cancelDownload", JS_NewCFunction(ctx, js_cancelDownload, "cancelDownload", 0));
+    JS_SetModuleExport(ctx, m, "cancelDownload", JS_NewCFunction(ctx, js_cancelDownload, "cancelDownload", 0));
+    JS_SetPropertyStr(ctx, def, "readText", JS_NewCFunction(ctx, js_readText, "readText", 1));
+    JS_SetModuleExport(ctx, m, "readText", JS_NewCFunction(ctx, js_readText, "readText", 1));
     JS_SetPropertyStr(ctx, def, "setDanmaku", JS_NewCFunction(ctx, js_setDanmaku, "setDanmaku", 1));
     JS_SetModuleExport(ctx, m, "setDanmaku", JS_NewCFunction(ctx, js_setDanmaku, "setDanmaku", 1));
     JS_SetPropertyStr(ctx, def, "setDanmakuOn", JS_NewCFunction(ctx, js_setDanmakuOn, "setDanmakuOn", 1));
@@ -2977,6 +3039,8 @@ static JSModuleDef *player_module_load(JSContext *ctx, const char *moduleName) {
         JS_AddModuleExport(ctx, m, "fileSize");
         JS_AddModuleExport(ctx, m, "startDownload");
         JS_AddModuleExport(ctx, m, "downloadStatus");
+        JS_AddModuleExport(ctx, m, "cancelDownload");
+        JS_AddModuleExport(ctx, m, "readText");
         JS_AddModuleExport(ctx, m, "setDanmaku");
         JS_AddModuleExport(ctx, m, "setDanmakuOn");
         JS_AddModuleExport(ctx, m, "clearDanmaku");

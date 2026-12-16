@@ -2,7 +2,7 @@ import { httpGet } from './net.js';
 import { getJson, setJson } from './storage.js';
 import { getPlayerModule } from './player.js';
 
-export const APP_VERSION = '1.0.8';
+export const APP_VERSION = '1.1.0';
 const REPO = 'Cui-MC/pilipala-pen';
 // 词典笔到 GitHub 的 DNS 会被劫持；默认首选 ghfast.top（最快最稳），
 // 它失败时才并发竞速其余镜像；也可在「我的 → 更新镜像源」里手动指定。
@@ -260,59 +260,92 @@ export async function installUpdate(filePath) {
   return { ok: false, code: o.code || '', message: o.error || '安装失败' };
 }
 
-function checkMirror(m) {
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function parseReleaseJson(j, mirrorName) {
+  if (!j || !j.tag_name) throw new Error('未找到发布版本');
+  return {
+    ok: true, mirror: mirrorName, tag: String(j.tag_name || ''), name: String(j.name || ''),
+    url: String(j.html_url || ''), notes: String(j.body || ''),
+    assets: (Array.isArray(j.assets) ? j.assets : []).map((a) => ({
+      name: String(a.name || ''), url: String(a.browser_download_url || ''), size: Number(a.size) || 0
+    }))
+  };
+}
+
+// 原生 curl 取 release JSON：设备上 Falcon http 常被 DNS 劫持/超时，
+// 而系统 curl 可直连 GitHub API 或走镜像；下载到 /tmp 后由原生 readText 读回。
+// 返回 release 对象；不可用/失败返回 null（调用方回退 Falcon httpGet）。
+async function checkMirrorNative(m, timeoutMs) {
+  let mod = null;
+  try { mod = await getPlayerModule(); } catch (e) { mod = null; }
+  if (!mod || typeof mod.startDownload !== 'function' || typeof mod.readText !== 'function' || typeof mod.downloadStatus !== 'function') return null;
+  const dest = '/tmp/pilipala-upd.json';
+  let st = null;
+  try { st = await mod.startDownload(String(m.api), dest); } catch (e) { st = null; }
+  if (!st || !st.ok) return null;
+  const t0 = Date.now();
+  try {
+    for (;;) {
+      await sleep(150);
+      const s = await mod.downloadStatus();
+      if (!s || !s.running) {
+        if (s && Number(s.rc) === 0 && Number(s.size) > 0) {
+          const f = await mod.readText(dest);
+          if (f && f.ok) {
+            try { return parseReleaseJson(JSON.parse(f.text), m.name); } catch (e) { return null; }
+          }
+        }
+        return null;
+      }
+      if (Date.now() - t0 > timeoutMs) {
+        try { if (typeof mod.cancelDownload === 'function') await mod.cancelDownload(); } catch (e) {}
+        return null;
+      }
+    }
+  } catch (e) { return null; }
+}
+
+function checkMirrorFalcon(m, timeoutMs) {
   return httpGet(m.api, {
     headers: { 'User-Agent': 'pilipala-pen', Accept: 'application/vnd.github+json' },
-    timeout: 12000
+    timeout: timeoutMs
   }).then((r) => {
     if (!r || r.statusCode !== 200) throw new Error('请求失败（' + ((r && r.statusCode) || 0) + '）');
     let j;
     try { j = JSON.parse(r.body || '{}'); } catch (e) { throw new Error('响应解析失败'); }
-    if (!j || !j.tag_name) throw new Error('未找到发布版本');
-    return {
-      ok: true, mirror: m.name, tag: String(j.tag_name || ''), name: String(j.name || ''),
-      url: String(j.html_url || ''), notes: String(j.body || ''),
-      assets: (Array.isArray(j.assets) ? j.assets : []).map((a) => ({
-        name: String(a.name || ''), url: String(a.browser_download_url || ''), size: Number(a.size) || 0
-      }))
-    };
+    return parseReleaseJson(j, m.name);
   });
 }
 
-// preferred: 'auto' 或镜像名。默认首选保存的镜像（无记录时为 ghfast.top）：
-// 先单独试它，失败再并发竞速其余镜像；成功源写入 storage 下次优先。
+async function checkMirror(m, timeoutMs) {
+  const limit = timeoutMs || 6000;
+  const nativeR = await checkMirrorNative(m, limit);
+  if (nativeR) return nativeR;
+  return checkMirrorFalcon(m, limit);
+}
+
+// preferred: 'auto' 或镜像名。候选顺序：偏好源（默认 ghfast.top；它不代理 api.github.com
+// 会快速失败）→ GitHub 直连 API → 其余镜像，逐个尝试、成功即返回。
+// 不覆盖用户选择的镜像（保持默认 ghfast.top，除非用户在「更新镜像源」里切换）。
 export function fetchLatestRelease(preferred) {
-  return getPreferredMirror().then((saved) => {
+  return getPreferredMirror().then(async (saved) => {
     const pref = preferred && preferred !== 'auto' ? preferred : saved;
-    const first = pref && pref !== 'auto' ? UPDATE_MIRRORS.find((x) => x.name === pref) : null;
-    if (first) {
-      return checkMirror(first).then((r) => {
-        setJson(MIRROR_KEY, { name: r.mirror, at: Date.now() });
-        return r;
-      }).catch(() => raceMirrors(UPDATE_MIRRORS.filter((x) => x.name !== first.name)));
-    }
-    return raceMirrors(UPDATE_MIRRORS);
-  });
-}
-
-function raceMirrors(list) {
-  return new Promise((resolve) => {
-    let pending = list.length;
-    let done = false;
+    const ordered = [];
+    const push = (m) => { if (m && ordered.indexOf(m) < 0) ordered.push(m); };
+    if (pref && pref !== 'auto') push(UPDATE_MIRRORS.find((x) => x.name === pref));
+    push(UPDATE_MIRRORS.find((x) => x.name === 'GitHub'));
+    UPDATE_MIRRORS.forEach(push);
     let last = '网络请求失败';
-    if (!pending) { resolve({ ok: false, message: last }); return; }
-    list.forEach((m) => {
-      checkMirror(m).then((r) => {
-        if (done) return;
-        done = true;
-        setJson(MIRROR_KEY, { name: r.mirror, at: Date.now() });
-        resolve(r);
-      }).catch((e) => {
-        last = (e && e.message) || last;
-        if (done) return;
-        if (--pending === 0) resolve({ ok: false, message: last });
-      });
-    });
+    for (let i = 0; i < ordered.length; i++) {
+      try {
+        const r = await checkMirror(ordered[i], 6000);
+        if (r && r.ok) return r;
+      } catch (e) { last = (e && e.message) || last; }
+    }
+    return { ok: false, message: last };
   });
 }
 
