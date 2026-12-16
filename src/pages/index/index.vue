@@ -3004,7 +3004,8 @@ export default {
       const i = Math.max(0, list.indexOf(this.updateMirror));
       this.updateMirror = list[(i + 1) % list.length];
       await setPreferredMirror(this.updateMirror);
-      this.updateNote = '源已切换';
+      this.updateInfo = null;
+      this.updateNote = '源已切换，点击检查更新';
       logWarn('[bili] update mirror=' + this.updateMirror);
     },
     toggleTheme(){ this.theme = this.theme==='light' ? 'dark' : 'light'; setJson('bili_theme', this.theme); logWarn('[bili] theme=' + this.theme); },
