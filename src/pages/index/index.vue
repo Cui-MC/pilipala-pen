@@ -234,7 +234,7 @@
         </div>
         <text v-if="liveNote" class="mine-notice" :class="theme==='light' ? 'l-mine-notice' : ''">{{ liveNote }}</text>
         <div class="mine-row" @click="toggleTheme" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">外观</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ theme==='light' ? '浅色' : '深色' }} · 点击切换 ›</text></div>
-        <div class="mine-row" @click="checkUpdate" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">检查更新</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">v{{ appVersion }}{{ updateNote ? ' · ' + updateNote : '' }}</text></div>
+        <div class="mine-row" @click="onUpdateRow" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">检查更新</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">v{{ appVersion }}{{ updateNote ? ' · ' + updateNote : '' }}</text></div>
         <div class="mine-row" @click="cycleUpdateMirror" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">更新镜像源</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ updateMirrorLabel }}</text></div>
         <div class="mine-row" @click="openMigrate" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">迁移旧版数据</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ migrateState && migrateState.ready ? '已迁移 · 查看' : '从旧版导入 ›' }}</text></div>
         <text v-if="migrateNote" class="mine-notice" :class="theme==='light' ? 'l-mine-notice' : ''">{{ migrateNote }}</text>
@@ -636,7 +636,7 @@ import { resolveVideoUrl } from '../../services/play_session.js';
 import { favoriteFolders, favoriteVideos, relatedVideos, recentSearches, rememberSearch, clearSearches } from '../../services/library_extra.js';
 import { tripleVideo, likeVideo, coinVideo, fetchLikeState } from '../../services/bili/social.js';
 import { fetchVideoTags, fetchVideoOnline } from '../../services/bili/video.js';
-import { APP_VERSION, fetchLatestRelease, isNewer, mirrorNames, getPreferredMirror, setPreferredMirror } from '../../services/update.js';
+import { APP_VERSION, fetchLatestRelease, isNewer, mirrorNames, getPreferredMirror, setPreferredMirror, pickUpdateAsset, mirrorAssetUrl, downloadUpdate, installUpdate } from '../../services/update.js';
 import { getMigrateState, migrateHint, importLegacy } from '../../services/migrate.js';
 import { fetchDynamicFeed } from '../../services/bili/dynamic.js';
 import { API, APP_UA } from '../../services/bili/piliplus_api.js';
@@ -824,7 +824,7 @@ export default {
       qr: { state: 'idle', rows: [], size: 0, seconds: 180, message: '准备中…', key: '' },
       qrMode: 'tv',
       icons: { home: homeIcon, ranking: rankingIcon, class: classIcon, relation: relationIcon, like: likeIcon, coin: coinIcon, collect: collectIcon, homeInk: homeInkIcon, rankingInk: rankingInkIcon, classInk: classInkIcon, relationInk: relationInkIcon, likeInk: likeInkIcon, coinInk: coinInkIcon, collectInk: collectInkIcon },
-      updateInfo: null, updateNote: '', updateChecking: false, updateMirror: 'auto', migrateState: null, migrateNote: '', theme: 'dark', dynamicItems: [], dynamicOffset: '', dynamicMore: true, dynamicLoading: false, dynamicNote: '',
+      updateInfo: null, updateNote: '', updateChecking: false, updateInstalling: false, updateMirror: 'auto', migrateState: null, migrateNote: '', theme: 'dark', dynamicItems: [], dynamicOffset: '', dynamicMore: true, dynamicLoading: false, dynamicNote: '',
       // 评论（评论覆盖面板：scroller 滑动 + 行内子楼）
       replies: [],
       replyPage: 1,
@@ -2935,10 +2935,45 @@ export default {
         const r=await fetchLatestRelease(this.updateMirror);
         if(!r.ok){this.updateNote='检查失败：'+(r.message||'');return;}
         this.updateInfo=r;
-        this.updateNote=isNewer(r.tag,APP_VERSION)?('发现 '+r.tag+' · '+r.mirror):('已是最新 · '+r.mirror);
+        this.updateNote=isNewer(r.tag,APP_VERSION)?('发现 '+r.tag+' · 点此下载安装'):('已是最新 · '+r.mirror);
         logWarn('[bili] update check latest='+r.tag+' current='+APP_VERSION+' newer='+isNewer(r.tag,APP_VERSION)+' mirror='+r.mirror);
       }catch(e){this.updateNote='检查失败';}
       finally{this.updateChecking=false;}
+    },
+    // 「检查更新」行两态：没有新版本时检查；发现新版本后再次点击 = 下载并安装。
+    async onUpdateRow(){
+      if(this.updateChecking || this.updateInstalling) return;
+      if(this.updateInfo && isNewer(this.updateInfo.tag, APP_VERSION)) return this.startInstallUpdate();
+      return this.checkUpdate();
+    },
+    async startInstallUpdate(){
+      if(this.updateInstalling) return;
+      const r = this.updateInfo;
+      const asset = pickUpdateAsset(r, this.wideScreen ? 960 : 800);
+      if(!asset){ this.updateNote = '该版本没有适配本机型的安装包'; return; }
+      const urls = [];
+      const mapped = mirrorAssetUrl(asset.url, r.mirror);
+      if(mapped) urls.push(mapped);
+      if(asset.url && urls.indexOf(asset.url) < 0) urls.push(asset.url);
+      this.updateInstalling = true;
+      this.updateNote = '下载 ' + r.tag + '…';
+      try{
+        let dl = null;
+        for(let i = 0; i < urls.length; i++){
+          dl = await downloadUpdate(urls[i]);
+          if(dl && dl.ok) break;
+        }
+        if(!dl || !dl.ok){ this.updateNote = '下载失败：' + ((dl && dl.message) || '未知错误'); return; }
+        this.updateNote = '安装 ' + r.tag + '…';
+        const inst = await installUpdate(dl.filePath);
+        if(inst && inst.ok) this.updateNote = '已安装 ' + r.tag + '，请重新打开应用';
+        else this.updateNote = '安装失败：' + ((inst && inst.message) || '未知错误');
+        logWarn('[bili] update install ' + (inst && inst.ok ? 'ok' : 'fail') + ' tag=' + r.tag + ' asset=' + asset.name);
+      }catch(e){
+        this.updateNote = '更新失败';
+      }finally{
+        this.updateInstalling = false;
+      }
     },
     async openMigrate(){
       const state = await getMigrateState();

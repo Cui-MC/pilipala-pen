@@ -2546,6 +2546,137 @@ static JSValue js_readLegacyPreferences(JSContext *ctx, JSValueConst t, int n, J
     return r;
 }
 
+/* ---------------- 应用内更新：运行子进程安装 .amr ---------------- */
+/* 运行子进程并捕获合并后的 stdout/stderr（最多 cap-1 字节）。
+ * 返回 0 表示已拿到进程退出码（写入 *exit_rc）；-1 表示 fork/pipe 失败；
+ * -2 表示超时，子进程已被 SIGKILL。 */
+static int run_capture(char *const argv[], char *out, int cap, int timeout_ms, int *exit_rc) {
+    int pfd[2];
+    pid_t pid;
+    int len = 0, dead = 0, eof = 0, rc = -1;
+    time_t start;
+    struct pollfd p;
+    if (exit_rc) *exit_rc = -1;
+    if (out && cap > 0) out[0] = '\0';
+    if (pipe(pfd) != 0) return -1;
+    pid = fork();
+    if (pid < 0) { close(pfd[0]); close(pfd[1]); return -1; }
+    if (pid == 0) {
+        int devnull = open("/dev/null", O_RDONLY);
+        if (devnull >= 0) { dup2(devnull, 0); close(devnull); }
+        dup2(pfd[1], 1);
+        dup2(pfd[1], 2);
+        close(pfd[0]);
+        close(pfd[1]);
+        execv(argv[0], argv);
+        _exit(127);
+    }
+    close(pfd[1]);
+    fcntl(pfd[0], F_SETFL, fcntl(pfd[0], F_GETFL, 0) | O_NONBLOCK);
+    start = time(NULL);
+    for (;;) {
+        int pr, status = 0;
+        long now_ms;
+        p.fd = pfd[0]; p.events = POLLIN; p.revents = 0;
+        pr = poll(&p, 1, 50);
+        if (pr > 0) {
+            char buf[256];
+            ssize_t n = read(pfd[0], buf, sizeof(buf));
+            if (n > 0) {
+                if (out && cap > 0 && len < cap - 1) {
+                    int take = (int)n;
+                    if (take > cap - 1 - len) take = cap - 1 - len;
+                    memcpy(out + len, buf, (size_t)take);
+                    len += take;
+                    out[len] = '\0';
+                }
+            } else if (n == 0) {
+                eof = 1;
+            } else if (errno != EAGAIN && errno != EINTR) {
+                eof = 1;
+            }
+        }
+        if (!dead) {
+            pid_t w = waitpid(pid, &status, WNOHANG);
+            if (w == pid) {
+                dead = 1;
+                rc = WIFEXITED(status) ? WEXITSTATUS(status) : (WIFSIGNALED(status) ? 128 + WTERMSIG(status) : -1);
+            }
+        }
+        now_ms = (long)(time(NULL) - start) * 1000L;
+        if (dead && eof) break;
+        if (dead && now_ms >= (long)timeout_ms + 2000L) break;
+        if (!dead && now_ms >= (long)timeout_ms) {
+            kill(pid, SIGKILL);
+            waitpid(pid, &status, 0);
+            rc = -2;
+            break;
+        }
+    }
+    close(pfd[0]);
+    if (exit_rc) *exit_rc = rc;
+    return rc == -2 ? -2 : 0;
+}
+
+/* installAmr(filePath)：内部调 /bin/miniapp_cli install <path>。
+ * 真机没有 $falcon.jsapi.pm，安装只能走 miniapp_cli；miniapp_cli 失败时
+ * 也常返回 rc=0，所以成败以输出里的 "ret": 0 为准。 */
+static JSValue js_installAmr(JSContext *ctx, JSValueConst t, int n, JSValueConst *a) {
+    (void)t;
+    JSValue r = JS_NewObject(ctx);
+    const char *path = NULL;
+    const char *cli = NULL;
+    char *argv[4];
+    char out[512];
+    int rc = -1, pr = -1, ok = 0;
+    if (n < 1 || JS_IsUndefined(a[0]) || JS_IsNull(a[0])) {
+        mk_bool(ctx, "ok", 0, r);
+        mk_str(ctx, "code", "BAD_ARGS", r);
+        mk_str(ctx, "error", "缺少安装包路径", r);
+        return r;
+    }
+    path = JS_ToCString(ctx, a[0]);
+    if (!path || path[0] != '/' || strstr(path, "..")) {
+        if (path) JS_FreeCString(ctx, path);
+        mk_bool(ctx, "ok", 0, r);
+        mk_str(ctx, "code", "BAD_ARGS", r);
+        mk_str(ctx, "error", "安装包路径不合法", r);
+        return r;
+    }
+    if (access(path, R_OK) != 0) {
+        JS_FreeCString(ctx, path);
+        mk_bool(ctx, "ok", 0, r);
+        mk_str(ctx, "code", "FILE_NOT_FOUND", r);
+        mk_str(ctx, "error", "安装包不存在或不可读", r);
+        return r;
+    }
+    if (access("/bin/miniapp_cli", X_OK) == 0) cli = "/bin/miniapp_cli";
+    else if (access("/usr/bin/miniapp_cli", X_OK) == 0) cli = "/usr/bin/miniapp_cli";
+    if (!cli) {
+        JS_FreeCString(ctx, path);
+        mk_bool(ctx, "ok", 0, r);
+        mk_str(ctx, "code", "NO_CLI", r);
+        mk_str(ctx, "error", "找不到 miniapp_cli", r);
+        return r;
+    }
+    argv[0] = (char *)cli;
+    argv[1] = (char *)"install";
+    argv[2] = (char *)path;
+    argv[3] = NULL;
+    out[0] = '\0';
+    pr = run_capture(argv, out, (int)sizeof(out), 60000, &rc);
+    JS_FreeCString(ctx, path);
+    ok = (pr == 0 && (strstr(out, "\"ret\": 0") != NULL || strstr(out, "\"ret\":0") != NULL));
+    mk_bool(ctx, "ok", ok ? 1 : 0, r);
+    mk_int(ctx, "rc", (long)rc, r);
+    mk_str(ctx, "out", out, r);
+    if (!ok) {
+        mk_str(ctx, "code", rc == -2 ? "TIMEOUT" : "INSTALL_FAILED", r);
+        mk_str(ctx, "error", rc == -2 ? "安装超时" : "安装失败", r);
+    }
+    return r;
+}
+
 /* ---------------- 模块注册 ---------------- */
 
 static int player_module_init(JSContext *ctx, JSModuleDef *m) {
@@ -2577,6 +2708,8 @@ static int player_module_init(JSContext *ctx, JSModuleDef *m) {
     JS_SetModuleExport(ctx, m, "cacheCancel", JS_NewCFunction(ctx, js_cacheCancel, "cacheCancel", 5));
     JS_SetPropertyStr(ctx, def, "readLegacyPreferences", JS_NewCFunction(ctx, js_readLegacyPreferences, "readLegacyPreferences", 0));
     JS_SetModuleExport(ctx, m, "readLegacyPreferences", JS_NewCFunction(ctx, js_readLegacyPreferences, "readLegacyPreferences", 0));
+    JS_SetPropertyStr(ctx, def, "installAmr", JS_NewCFunction(ctx, js_installAmr, "installAmr", 1));
+    JS_SetModuleExport(ctx, m, "installAmr", JS_NewCFunction(ctx, js_installAmr, "installAmr", 1));
     JS_SetModuleExport(ctx, m, "default", def);
     JS_SetModuleExport(ctx, m, "open", JS_NewCFunction(ctx, js_open, "open", 13));
     JS_SetModuleExport(ctx, m, "pause", JS_NewCFunction(ctx, js_pause, "pause", 0));
@@ -2605,6 +2738,7 @@ static JSModuleDef *player_module_load(JSContext *ctx, const char *moduleName) {
         JS_AddModuleExport(ctx, m, "cacheStatus");
         JS_AddModuleExport(ctx, m, "cacheCancel");
         JS_AddModuleExport(ctx, m, "readLegacyPreferences");
+        JS_AddModuleExport(ctx, m, "installAmr");
         JS_AddModuleExport(ctx, m, "default");
         JS_AddModuleExport(ctx, m, "open");
         JS_AddModuleExport(ctx, m, "pause");

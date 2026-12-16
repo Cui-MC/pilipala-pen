@@ -1977,6 +1977,48 @@ async function main() {
     assert.ok(r.message.indexOf('-352') >= 0);
   });
 
+  // ---------------- 应用内更新（纯逻辑） ----------------
+  const { pickUpdateAsset, extractDownloadPath, mirrorAssetUrl, isNewer, downloadUpdate } = await import('../src/services/update.js');
+  test('update: pickUpdateAsset 按屏幕宽度选 X7 / X5', () => {
+    const rel = {
+      assets: [
+        { name: 'pilipala-X5.amr', url: 'u5' },
+        { name: 'pilipala-X7.amr', url: 'u7' }
+      ]
+    };
+    assert.strictEqual(pickUpdateAsset(rel, 960).name, 'pilipala-X7.amr');
+    assert.strictEqual(pickUpdateAsset(rel, 800).name, 'pilipala-X5.amr');
+    // 只有 X7 包却运行在 X5（800 宽）→ 不装，返回 null
+    assert.strictEqual(pickUpdateAsset({ assets: [{ name: 'pilipala-X7.amr', url: 'u7' }] }, 800), null);
+    // 只有 X5 包却运行在 X7（960 宽）→ 不装
+    assert.strictEqual(pickUpdateAsset({ assets: [{ name: 'pilipala-X5.amr', url: 'u5' }] }, 960), null);
+    // 无机型标记的通用 amr（旧版本单包）→ 回退到它
+    assert.strictEqual(pickUpdateAsset({ assets: [{ name: 'pilipala.amr', url: 'u' }] }, 960).name, 'pilipala.amr');
+    assert.strictEqual(pickUpdateAsset({ assets: [{ name: 'pilipala.amr', url: 'u' }] }, 800).name, 'pilipala.amr');
+    // 没有 amr → null
+    assert.strictEqual(pickUpdateAsset({ assets: [{ name: 'readme.txt' }] }, 960), null);
+  });
+  test('update: extractDownloadPath 兼容真机多种返回形态', () => {
+    assert.strictEqual(extractDownloadPath('/tmp/a.amr'), '/tmp/a.amr');
+    assert.strictEqual(extractDownloadPath({ result: '/userdisk/miniapp/downloaded/abc' }), '/userdisk/miniapp/downloaded/abc');
+    assert.strictEqual(extractDownloadPath({ result: { filePath: '/x/y.amr' } }), '/x/y.amr');
+    assert.strictEqual(extractDownloadPath({ filePath: '/x/y.amr' }), '/x/y.amr');
+    assert.strictEqual(extractDownloadPath({ path: '/x/y.amr' }), '/x/y.amr');
+    assert.strictEqual(extractDownloadPath(null), '');
+    assert.strictEqual(extractDownloadPath({}), '');
+  });
+  test('update: 镜像映射与版本比较', () => {
+    const u = 'https://github.com/a/b/releases/download/v1/p.amr';
+    assert.strictEqual(mirrorAssetUrl(u, 'auto'), u);
+    assert.ok(mirrorAssetUrl(u, 'ghproxy.net').indexOf('https://ghproxy.net/https://github.com/') === 0);
+    assert.strictEqual(isNewer('v1.0.4', '1.0.3'), true);
+    assert.strictEqual(isNewer('v1.0.3', '1.0.3'), false);
+    assert.strictEqual(isNewer('bad', '1.0.3'), false);
+  });
+  test('update: 非设备环境 downloadUpdate 明确失败而非抛错', async () => {
+    const r = await downloadUpdate('https://example.com/a.amr');
+    assert.strictEqual(r.ok, false);
+  });
   // ---------------- 播放几何（174+452+174=800）----------------
   test('screen: playVideoRects 居中，物理 {0,174,254,452}（与真机证据一致）', () => {
     const r = playVideoRects(640, 360);

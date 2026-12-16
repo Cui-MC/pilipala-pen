@@ -2,7 +2,7 @@
   "name": "pilipala-pen",
   "appName": "劈里啪啦",
   "appid": "8002026121400001",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "icon": "app_icon.png",
   "description": "劈里啪啦（有道 X5/X7）：推荐/热门 + 视频/图文/直播三栏搜索 + 直播间播放（服务端转码）+ 图文阅读 + 扫码登录 + 评论区",
   "quickjs": {

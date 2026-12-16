@@ -1,7 +1,8 @@
 import { httpGet } from './net.js';
 import { getJson, setJson } from './storage.js';
+import { getPlayerModule } from './player.js';
 
-export const APP_VERSION = '1.0.3';
+export const APP_VERSION = '1.0.4';
 const REPO = 'Cui-MC/pilipala-pen';
 // 词典笔到 GitHub 的 DNS 会被劫持；这里登记多个镜像，默认并发竞速，
 // 也可在「我的 → 更新镜像源」里手动指定，成功过的镜像下次自动优先。
@@ -68,6 +69,119 @@ export function findReleaseAsset(release, suffix) {
   const list = (release && release.assets) || [];
   const want = String(suffix || '.amr').toLowerCase();
   return list.find((a) => String(a.name || '').toLowerCase().endsWith(want)) || null;
+}
+
+// 按机型挑安装包：X7（960 宽）用含 X7 的资产，X5（800 宽）用含 X5 的资产。
+// 资产名里带机型标记但对不上本机时返回 null（宁可不装也不把 X7 包装到 X5 上）；
+// 没有机型标记的通用 amr（旧版本单包）回退到它。
+export function pickUpdateAsset(release, screenWidth) {
+  const list = ((release && release.assets) || []).filter((a) => /\.amr$/i.test(String(a.name || '')));
+  if (!list.length) return null;
+  const want = Number(screenWidth) >= 900 ? 'x7' : 'x5';
+  const hit = list.find((a) => String(a.name || '').toLowerCase().indexOf(want) >= 0);
+  if (hit) return hit;
+  const tagged = list.find((a) => /x[57]/i.test(String(a.name || '')));
+  return tagged ? null : list[0];
+}
+
+// downloadFile 的返回值有多种形态（真机实测 result 是字符串路径）：
+// {result:'/path'} / {result:{filePath}} / {filePath} / '/path'。
+export function extractDownloadPath(res) {
+  if (typeof res === 'string') return res;
+  if (!res || typeof res !== 'object') return '';
+  const r = res.result;
+  if (typeof r === 'string') return r;
+  if (r && typeof r === 'object') {
+    if (typeof r.filePath === 'string' && r.filePath) return r.filePath;
+    if (typeof r.path === 'string' && r.path) return r.path;
+  }
+  if (typeof res.filePath === 'string' && res.filePath) return res.filePath;
+  if (typeof res.path === 'string' && res.path) return res.path;
+  return '';
+}
+
+// 下载落盘目录（miniapp 以 root 运行，这几个目录实测可写）。
+export const UPDATE_SAVE_DIRS = ['/userdisk/miniapp/downloaded', '/userdata/miniapp/downloaded', '/tmp'];
+export const UPDATE_SAVE_NAME = 'pilipala-update.amr';
+
+function httpJsapi() {
+  try {
+    const f = typeof $falcon !== 'undefined' ? $falcon : null;
+    return (f && f.jsapi && f.jsapi.http) || null;
+  } catch (e) { return null; }
+}
+
+export function downloadAsset(url, dir) {
+  const api = httpJsapi();
+  if (!api || typeof api.downloadFile !== 'function') {
+    return Promise.resolve({ ok: false, message: 'downloadFile 不可用' });
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (v) => { if (!settled) { settled = true; clearTimeout(guard); resolve(v); } };
+    const guard = setTimeout(() => done({ ok: false, message: '下载超时' }), 180000);
+    try {
+      const ret = api.downloadFile(
+        { url: url, savePath: dir, saveName: UPDATE_SAVE_NAME },
+        (res, err) => {
+          if (err) {
+            done({ ok: false, message: (err && (err.message || err.errorMessage)) || '下载失败' });
+            return;
+          }
+          const p = extractDownloadPath(res);
+          done(p ? { ok: true, filePath: p } : { ok: false, message: '未拿到文件路径' });
+        }
+      );
+      if (ret && typeof ret.then === 'function') {
+        ret.then(
+          (res) => {
+            const p = extractDownloadPath(res);
+            done(p ? { ok: true, filePath: p } : { ok: false, message: '未拿到文件路径' });
+          },
+          (e) => done({ ok: false, message: (e && (e.message || e.errorMessage)) || '下载失败' })
+        );
+      }
+    } catch (e) {
+      done({ ok: false, message: (e && e.message) || String(e) });
+    }
+  });
+}
+
+// 下载更新包到磁盘（二进制经 QuickJS 字符串会损坏，所以必须走原生 downloadFile）。
+export async function downloadUpdate(url) {
+  let last = { ok: false, message: '下载失败' };
+  for (let i = 0; i < UPDATE_SAVE_DIRS.length; i++) {
+    const r = await downloadAsset(url, UPDATE_SAVE_DIRS[i]);
+    if (r && r.ok) return r;
+    last = r || last;
+    if (r && r.message === '下载超时') break;
+  }
+  return last;
+}
+
+// 安装 .amr：调 native installAmr（内部 fork/exec /bin/miniapp_cli install）。
+export async function installUpdate(filePath) {
+  if (!filePath || typeof filePath !== 'string') {
+    return { ok: false, message: '安装包路径为空' };
+  }
+  let mod = null;
+  try {
+    mod = await getPlayerModule();
+  } catch (e) {
+    return { ok: false, message: '播放器模块不可用' };
+  }
+  if (!mod || typeof mod.installAmr !== 'function') {
+    return { ok: false, message: '当前原生模块不支持应用内安装（需 1.0.4 及以上）' };
+  }
+  let r = null;
+  try {
+    r = await mod.installAmr(filePath);
+  } catch (e) {
+    return { ok: false, message: '安装调用失败' };
+  }
+  const o = r && typeof r === 'object' ? r : {};
+  if (o.ok) return { ok: true, rc: o.rc };
+  return { ok: false, code: o.code || '', message: o.error || '安装失败' };
 }
 
 function checkMirror(m) {
