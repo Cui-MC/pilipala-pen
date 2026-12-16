@@ -2791,9 +2791,9 @@ static JSValue js_startDownload(JSContext *ctx, JSValueConst t, int n, JSValueCo
         return r;
     }
     if (g_dl_pid > 0) {
-        int st = 0;
-        pid_t w = waitpid(g_dl_pid, &st, WNOHANG);
-        if (w == 0) {
+        /* 设备 miniapp 忽略 SIGCHLD（子进程自动回收，waitpid 返回 ECHILD），
+         * 所以用 kill(pid,0) 判断下载器是否还活着。 */
+        if (kill(g_dl_pid, 0) == 0) {
             JS_FreeCString(ctx, url); JS_FreeCString(ctx, dest);
             mk_bool(ctx, "ok", 0, r); mk_str(ctx, "error", "已有下载在进行", r);
             return r;
@@ -2832,6 +2832,11 @@ static JSValue js_startDownload(JSContext *ctx, JSValueConst t, int n, JSValueCo
     if (pid == 0) {
         int devnull = open("/dev/null", O_RDWR);
         if (devnull >= 0) { dup2(devnull, 0); dup2(devnull, 1); dup2(devnull, 2); close(devnull); }
+        /* 清掉 miniapp 注入的 LD_LIBRARY_PATH 等环境，按系统默认环境跑下载器 */
+        clearenv();
+        setenv("PATH", "/bin:/sbin:/usr/bin:/usr/sbin", 1);
+        setenv("HOME", "/tmp", 1);
+        setenv("TMPDIR", "/tmp", 1);
         execv(argv[0], argv);
         _exit(127);
     }
@@ -2847,20 +2852,17 @@ static JSValue js_downloadStatus(JSContext *ctx, JSValueConst t, int n, JSValueC
     int running = 0;
     long long sz = -1;
     (void)t; (void)n; (void)a;
-    if (g_dl_pid > 0) {
-        int st = 0;
-        pid_t w = waitpid(g_dl_pid, &st, WNOHANG);
-        if (w == 0) running = 1;
-        else if (w == g_dl_pid) {
-            g_dl_pid = 0;
-            if (WIFEXITED(st)) g_dl_rc = WEXITSTATUS(st);
-            else if (WIFSIGNALED(st)) g_dl_rc = 128 + WTERMSIG(st);
-            else g_dl_rc = 99;
-        }
-    }
     if (g_dl_dest[0]) {
         struct stat st;
         if (stat(g_dl_dest, &st) == 0 && S_ISREG(st.st_mode)) sz = (long long)st.st_size;
+    }
+    if (g_dl_pid > 0) {
+        if (kill(g_dl_pid, 0) == 0) running = 1;
+        else {
+            g_dl_pid = 0;
+            /* 下载器已被 SIGCHLD 自动回收拿不到退出码：有内容即成功，空文件即失败 */
+            g_dl_rc = (sz > 0 ? 0 : 1);
+        }
     }
     mk_bool(ctx, "running", running, r);
     mk_int(ctx, "rc", (long)g_dl_rc, r);
@@ -2875,13 +2877,9 @@ static JSValue js_cancelDownload(JSContext *ctx, JSValueConst t, int n, JSValueC
     int killed = 0;
     (void)t; (void)n; (void)a;
     if (g_dl_pid > 0) {
-        int st = 0;
-        pid_t w = waitpid(g_dl_pid, &st, WNOHANG);
-        if (w == 0) {
-            if (kill(g_dl_pid, SIGTERM) == 0) killed = 1;
-            waitpid(g_dl_pid, &st, 0);
-        }
+        if (kill(g_dl_pid, 0) == 0 && kill(g_dl_pid, SIGTERM) == 0) killed = 1;
         g_dl_pid = 0;
+        g_dl_rc = -1;
     }
     mk_bool(ctx, "ok", 1, r);
     mk_bool(ctx, "killed", killed, r);

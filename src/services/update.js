@@ -2,7 +2,7 @@ import { httpGet } from './net.js';
 import { getJson, setJson } from './storage.js';
 import { getPlayerModule } from './player.js';
 
-export const APP_VERSION = '1.1.0';
+export const APP_VERSION = '1.1.1';
 const REPO = 'Cui-MC/pilipala-pen';
 // 词典笔到 GitHub 的 DNS 会被劫持；默认首选 ghfast.top（最快最稳），
 // 它失败时才并发竞速其余镜像；也可在「我的 → 更新镜像源」里手动指定。
@@ -189,8 +189,8 @@ export async function nativeDownload(url, dest, total, onProgress) {
         const o = st && typeof st === 'object' ? st : {};
         const sz = Number(o.size) || 0;
         if (o.running) { report(sz); return; }
-        if (Number(o.rc) === 0 && sz > 0) { report(total || sz); finish({ ok: true, filePath: o.dest || dest, size: sz }); }
-        else finish({ ok: false, message: '下载失败（退出码 ' + o.rc + '）' });
+        if (Number(o.rc) === 0 && sz > 0 && (!total || sz >= total)) { report(total || sz); finish({ ok: true, filePath: o.dest || dest, size: sz }); }
+        else finish({ ok: false, message: (sz > 0 && total && sz < total) ? '下载不完整' : ('下载失败（退出码 ' + o.rc + '）') });
       }).catch(() => {});
     }, 300);
     guard = setTimeout(() => finish({ ok: false, message: '下载超时' }), 100000);
