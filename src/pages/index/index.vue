@@ -51,7 +51,8 @@
         >
           <image v-if="t.id==='rcmd'" class="tab-icon" :width="18" :height="18" resize="contain" :src="theme==='light' ? icons.homeInk : icons.home"></image>
           <image v-else-if="t.id==='hot'" class="tab-icon" :width="18" :height="18" resize="contain" :src="theme==='light' ? icons.rankingInk : icons.ranking"></image>
-          <image v-else-if="t.id==='search'" class="tab-icon" :width="18" :height="18" resize="contain" :src="theme==='light' ? icons.classInk : icons.class"></image>
+          <image v-else-if="t.id==='search'" class="tab-icon" :width="18" :height="18" resize="contain" :src="theme==='light' ? icons.searchInk : icons.search"></image>
+          <image v-else-if="t.id==='dynamic'" class="tab-icon" :width="18" :height="18" resize="contain" :src="theme==='light' ? icons.dynamicInk : icons.dynamic"></image>
           <image v-else class="tab-icon" :width="18" :height="18" resize="contain" :src="theme==='light' ? icons.relationInk : icons.relation"></image>
           <text :class="(tab === t.id ? 'tab-text tab-text-on' : 'tab-text') + (theme==='light' ? (tab === t.id ? ' l-tab-text l-tab-text-on' : ' l-tab-text') : '')">{{ t.label }}</text>
         </div>
@@ -654,6 +655,10 @@ import homeInkIcon from '../../assets/icons/home-ink.png';
 import rankingInkIcon from '../../assets/icons/ranking-ink.png';
 import classInkIcon from '../../assets/icons/class-ink.png';
 import relationInkIcon from '../../assets/icons/relation-ink.png';
+import searchIcon from '../../assets/icons/search.png';
+import searchInkIcon from '../../assets/icons/search-ink.png';
+import dynamicIcon from '../../assets/icons/dynamic.png';
+import dynamicInkIcon from '../../assets/icons/dynamic-ink.png';
 import likeInkIcon from '../../assets/icons/like-ink.png';
 import coinInkIcon from '../../assets/icons/coin-ink.png';
 import collectInkIcon from '../../assets/icons/collect-ink.png';
@@ -881,7 +886,7 @@ export default {
       profileStatus: '',
       qr: { state: 'idle', rows: [], size: 0, seconds: 180, message: '准备中…', key: '' },
       qrMode: 'tv',
-      icons: { home: homeIcon, ranking: rankingIcon, class: classIcon, relation: relationIcon, like: likeIcon, coin: coinIcon, collect: collectIcon, homeInk: homeInkIcon, rankingInk: rankingInkIcon, classInk: classInkIcon, relationInk: relationInkIcon, likeInk: likeInkIcon, coinInk: coinInkIcon, collectInk: collectInkIcon },
+      icons: { home: homeIcon, ranking: rankingIcon, class: classIcon, relation: relationIcon, search: searchIcon, dynamic: dynamicIcon, like: likeIcon, coin: coinIcon, collect: collectIcon, homeInk: homeInkIcon, rankingInk: rankingInkIcon, classInk: classInkIcon, relationInk: relationInkIcon, searchInk: searchInkIcon, dynamicInk: dynamicInkIcon, likeInk: likeInkIcon, coinInk: coinInkIcon, collectInk: collectInkIcon },
       updateInfo: null, updateNote: '', updateChecking: false, updateInstalling: false, updateMirror: 'ghfast.top', updateOpen: false, updStage: 'idle', updRelease: null, updLines: [], updMessage: '', updTip: '', updLoaded: 0, updTotal: 0, migrateState: null, migrateNote: '', theme: 'dark', dynamicItems: [], dynamicOffset: '', dynamicMore: true, dynamicLoading: false, dynamicNote: '',
       // 评论（评论覆盖面板：scroller 滑动 + 行内子楼）
       replies: [],
