@@ -14,6 +14,8 @@ export const KEYS = {
   history: 'bili_history',
   // 自检开关（tools/seed_settings.js 预置，真机自动化用）
   autotest: 'bili_autotest',
+  // 播放器开关记忆（弹幕 / CC / CC 语言），schema 见 index.vue savePlayerPrefs
+  player: 'bili_player_prefs',
   // 直播设置 + 重定向解析缓存（schema 见下）
   live: 'bvp_live'
 };

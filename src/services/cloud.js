@@ -25,6 +25,26 @@ export function cloudAccount(client, login, mode) {
     },
     add:item=>post(API.laterAdd,{bvid:item.bvid}),
     remove:item=>item.aid?post(API.laterDelete,{resources:item.aid}):Promise.resolve({ok:false,stage:'param',message:'缺少 aid，请刷新稍后再看'}),
-    heartbeat:(session,progress)=>post(API.heartbeat,{bvid:session.bvid,cid:session.cid,type:3,played_time:Math.max(0,Math.floor(progress/1000))})
+    heartbeat:(session,progress)=>post(API.heartbeat,{bvid:session.bvid,cid:session.cid,type:3,played_time:Math.max(0,Math.floor(progress/1000))}),
+    // 云端观看进度：取最近一页历史，按 bvid 匹配（progress 秒；-1 = 已看完；cid 为上次分P）
+    async progress(bvid) {
+      if(!allowed)return authError();
+      const r=await client.request(API.history,{type:'archive',ps:20,max:0,view_at:0});
+      if(!r.ok)return r;
+      const list=Array.isArray(r.data&&r.data.list)?r.data.list:[];
+      for(let i=0;i<list.length;i++){
+        const it=cloudItem(list[i]);
+        if(it&&it.bvid===bvid){return {ok:true,found:true,cid:it.cid,progress:it.progress,durationSec:it.durationSec,at:it.at};}
+      }
+      return {ok:true,found:false};
+    },
+    // 上报观看进度 POST /x/v2/history/report（progress 秒；-1 = 播完）
+    report:(session,progressSec)=>{
+      const aid=Number(session&&session.aid)||0, cid=Number(session&&session.cid)||0;
+      if(!(aid>0)||!(cid>0))return Promise.resolve({ok:false,stage:'param',message:'缺少稿件或分P'});
+      const raw=Number(progressSec);
+      const progress=raw===-1?-1:(isFinite(raw)&&raw>0?Math.floor(raw):0);
+      return post(API.historyReport,{aid,cid,progress,platform:'android'});
+    }
   };
 }

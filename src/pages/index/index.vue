@@ -462,7 +462,12 @@
         </template>
         <template v-else>
           <text v-if="play.note" class="mine-notice" :class="theme==='light' ? 'l-mine-notice' : ''">{{ play.note }}</text>
-          <div class="mine-row" @click="onToggleCc" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">CC 字幕</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ cc.enabled ? (cc.state === 'ready' ? '开 · ' + cc.lang : (cc.state === 'loading' ? '加载中…' : '开')) : '关' }}</text></div>
+          <div class="mine-row" @click="onCcRowClick" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">CC 字幕</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ cc.enabled ? (cc.state === 'ready' ? '开 · ' + cc.lang : (cc.state === 'loading' ? '加载中…' : '开')) : '关' }} ›</text></div>
+          <template v-if="ccPicker">
+            <div v-for="choice in ccChoices" :key="'cc' + choice.key" class="mine-row" @click="onSelectCc(choice)" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ choice.label }}</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ choice.active ? '当前' : '选择' }}</text></div>
+            <div class="mine-row" @click="onCcOff" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">关闭 CC 字幕</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ cc.enabled ? '点击关闭' : '已关闭' }}</text></div>
+            <text v-if="!ccChoices.length" class="mine-notice" :class="theme==='light' ? 'l-mine-notice' : ''">该视频没有可选字幕</text>
+          </template>
           <div class="mine-row" @click="onToggleDanmaku" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">弹幕</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ dm.enabled ? (dm.state === 'ready' ? '开 · ' + dm.count + ' 条' : (dm.state === 'loading' ? '加载中…' : '开')) : '关' }}</text></div>
           <div class="mine-row" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">音量 {{ library.volume }}%</text>
             <div class="tool-button" @click="onVolume(-10)"><text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">－</text></div>
@@ -858,7 +863,9 @@ export default {
       seekStepSec: SEEK_STEP_MS / 1000,
       play: idlePlay(),
       // CC 字幕：开关 + 字幕体（UI 带显示，不压视频帧）
-      cc: { enabled: true, state: 'idle', note: '', lang: '', body: [], text: '', items: [] },
+      cc: { enabled: true, state: 'idle', note: '', lang: '', body: [], text: '', items: [], pickKey: '' },
+      ccPicker: false,
+      ccPref: '',
       dm: { enabled: true, state: 'idle', note: '', count: 0 },
       // 直播设置（转码服务器地址 / 起播缓冲 / 画质）+ 重定向解析缓存（服务端外网端口会变）
       live: normalizeLive(null),
@@ -890,6 +897,14 @@ export default {
     };
   },
   computed: {
+    ccChoices() {
+      const items = (this.cc && this.cc.items) || [];
+      return items.map((it) => {
+        const key = String(it.lan || it.id || '');
+        const doc = it.lanDoc || it.lan || '字幕';
+        return { key, item: it, label: it.lan && it.lanDoc && it.lanDoc !== it.lan ? doc + ' (' + it.lan + ')' : doc, active: !!this.cc.enabled && this.cc.pickKey === key };
+      });
+    },
     updateMirrorLabel(){ return this.updateMirror === 'auto' ? '自动 · 点击切换' : (this.updateMirror + ' · 点击切换'); },
     updHead(){ const st=this.updStage; if(st==='checking')return '正在检查更新…'; if(st==='latest')return '已是最新版本 · v'+APP_VERSION; if(st==='downloading')return '正在下载新版本…'; if(st==='installing')return '正在安装…'; if(st==='done')return '安装完成'; if(st==='error')return '检查更新失败'; return this.updRelease?('发现新版本 '+this.updRelease.tag):'检查更新'; },
     updProgW(){ const t=Number(this.updTotal)||0; const l=Number(this.updLoaded)||0; const p=t>0?Math.min(1, l/t):0; return Math.max(0, Math.round(240*p)); },
@@ -1068,6 +1083,8 @@ export default {
     this._poll = 0;
     this.mixinMemo = {}; // WBI 密钥会话级缓存（播放与搜索共享）
     this.client = createClient({canNetwork:()=>this.netMode !== 'offline'});
+    this._cloudReport = { key: '', sec: -999, at: 0 };
+    this._playEpoch = 0;
     // 关键顺序：先恢复登录 Cookie（loadLocal），其末尾才发起首屏加载 ——
     // 否则首屏 rcmd 会以匿名身份发出，拿到的是默认推荐而非账号个性化推荐
     const device = await player.info();
@@ -1210,6 +1227,12 @@ export default {
       this.library = await loadLibrary();
       this.theme = await getJson('bili_theme', 'dark');
       logWarn('[bili] theme loaded=' + this.theme);
+      const pp = await getJson(KEYS.player, null);
+      if (pp && typeof pp === 'object') {
+        if (pp.dmOn === false) this.dm.enabled = false;
+        if (pp.ccOn === false) this.cc.enabled = false;
+        if (typeof pp.ccKey === 'string') this.ccPref = pp.ccKey;
+      }
       this.updateMirror = await getPreferredMirror();
       this.migrateState = await getMigrateState();
       this.migrateNote = migrateHint(this.migrateState);
@@ -1945,7 +1968,19 @@ export default {
 
       if (!item) return;
       this.checkpointPlayback();
-      const previous = !this.library.privateHistory && this.history.filter((h) => h.bvid === item.bvid)[0];
+      this._playEpoch = (this._playEpoch || 0) + 1;
+      const myEpoch = this._playEpoch;
+      // 在线观看：先取云端上次进度（含分P cid），再回退本地历史
+      if (this.netMode === 'account' && item.kind !== 'live' && item.source !== 'history' && item.source !== 'page' && item.source !== 'retry') {
+        try {
+          const cp = await this.cloud().progress(item.bvid);
+          if (this._playEpoch !== myEpoch) return;
+          if (cp && cp.ok && cp.found && cp.cid > 0) {
+            item = Object.assign({}, item, cp.progress > 0 ? { cid: cp.cid, positionMs: cp.progress * 1000 } : { cid: cp.cid });
+          }
+        } catch (e) {}
+      }
+      const previous = !this.library.privateHistory && item.positionMs === undefined ? this.history.filter((h) => h.bvid === item.bvid)[0] : null;
       if (previous && (item.positionMs === undefined || item.source !== 'history' && item.source !== 'retry' && item.source !== 'page')) {
         item = Object.assign({}, item, { cid: previous.cid, positionMs: previous.positionMs });
       }
@@ -2030,13 +2065,14 @@ export default {
         ).items;
         saveHistory({ version: 1, items: this.history });
       }
-      if (this.netMode === 'account') this.cloud().heartbeat(r.session, 0).catch(() => {});
+      this._cloudReport = { key: '', sec: -999, at: 0 };
       if (this.netMode === 'offline' && !r.session.live) await saveLocalHistory(r.session, 0);
       this.replyCtx = { oid: r.session.aid || 0, type: 1 };
       if(this.netMode!=='offline')this.loadReplies(r.session.aid || 0, 1); // 评论首屏（不阻塞播放；无 aid 内部直接返回）
       this.refreshLikeState(r.session, myGen).catch(() => {});
       this.startPoll(myGen);
-      this.cc = { enabled: this.cc ? this.cc.enabled !== false : true, state: 'idle', note: '', lang: '', body: [], text: '', items: [] };
+      this.cc = { enabled: this.cc ? this.cc.enabled !== false : true, state: 'idle', note: '', lang: '', body: [], text: '', items: [], pickKey: (this.cc && this.cc.pickKey) || '' };
+      this.ccPicker = false;
       if (this.netMode !== 'offline' && !r.session.live && r.session.cid > 0) this.loadSubtitles(r.session, myGen);
       if (this.netMode !== 'offline' && !r.session.live && r.session.aid > 0 && r.session.cid > 0) this.loadDanmaku(r.session, myGen);
       logWarn('[bili] play start ' + r.session.bvid + ' qn=' + r.session.qn + ' dur=' + r.session.durationMs + 'ms');
@@ -2045,6 +2081,7 @@ export default {
       this.cc.state = 'loading';
       this.cc.note = '字幕加载中…';
       this.cc.text = '';
+      this.cc.items = [];
       try {
         const meta = await fetchVideoSubtitles(this.client, session.bvid, session.cid);
         if (this.gen !== myGen) return;
@@ -2053,13 +2090,25 @@ export default {
           this.cc.note = meta.code === -101 ? 'CC 字幕需登录后可用' : 'CC 字幕不可用';
           return;
         }
-        const pick = pickSubtitle(meta.items);
+        this.cc.items = meta.items || [];
+        const pick = pickSubtitle(this.cc.items, this.ccPref);
         if (!pick) { this.cc.state = 'none'; this.cc.note = '该视频没有 CC 字幕'; return; }
-        const r = await fetchSubtitleBody(this.client, pick.url);
+        await this.loadCcBody(pick, myGen);
+      } catch (e) {
+        if (this.gen === myGen) { this.cc.state = 'none'; this.cc.note = '字幕加载失败'; }
+      }
+    },
+    async loadCcBody(item, myGen) {
+      this.cc.state = 'loading';
+      this.cc.note = '字幕加载中…';
+      this.cc.text = '';
+      try {
+        const r = await fetchSubtitleBody(this.client, item.url);
         if (this.gen !== myGen) return;
         if (!r.ok) { this.cc.state = 'none'; this.cc.note = '字幕加载失败'; return; }
         this.cc.body = r.body || [];
-        this.cc.lang = pick.lanDoc || pick.lan || '字幕';
+        this.cc.lang = item.lanDoc || item.lan || '字幕';
+        this.cc.pickKey = String(item.lan || item.id || '');
         this.cc.state = 'ready';
         this.cc.note = '';
         this.refreshCc();
@@ -2082,6 +2131,34 @@ export default {
       if (this.cc.enabled && this.cc.state === 'none' && this.play.session && !this.play.session.live && this.netMode !== 'offline') {
         this.loadSubtitles(this.play.session, this.gen);
       }
+      this.savePlayerPrefs();
+    },
+    savePlayerPrefs() {
+      setJson(KEYS.player, { dmOn: this.dm.enabled !== false, ccOn: this.cc.enabled !== false, ccKey: this.ccPref || '' });
+    },
+    async onCcRowClick() {
+      if (!this.cc.items || !this.cc.items.length) {
+        const s = this.play.session;
+        if (this.cc.state !== 'loading' && s && !s.live && this.netMode !== 'offline' && s.cid > 0) await this.loadSubtitles(s, this.gen);
+        if (!this.cc.items || !this.cc.items.length) return;
+      }
+      this.ccPicker = !this.ccPicker;
+    },
+    async onSelectCc(choice) {
+      const item = choice && choice.item;
+      const s = this.play.session;
+      if (!item || !s) return;
+      this.cc.enabled = true;
+      this.ccPref = String(item.lan || item.id || '');
+      this.cc.pickKey = this.ccPref;
+      this.ccPicker = false;
+      this.savePlayerPrefs();
+      await this.loadCcBody(item, this.gen);
+    },
+    onCcOff() {
+      this.cc.enabled = false;
+      this.ccPicker = false;
+      this.savePlayerPrefs();
     },
     async loadDanmaku(session, myGen) {
       this.dm = { enabled: this.dm ? this.dm.enabled !== false : true, state: 'loading', note: '弹幕加载中…', count: 0 };
@@ -2112,6 +2189,7 @@ export default {
     },
     async onToggleDanmaku() {
       this.dm.enabled = !this.dm.enabled;
+      this.savePlayerPrefs();
       await player.setDanmakuOn(this.dm.enabled);
     },
     async onAccountStats() {
@@ -2232,6 +2310,26 @@ export default {
       this.library.endMode = modes[(modes.indexOf(this.library.endMode) + 1) % modes.length];
       saveLibrary(this.library);
     },
+    async reportProgress(force) {
+      const s = this.play && this.play.session;
+      if (this.netMode !== 'account' || !s || s.live || !(s.aid > 0) || !(s.cid > 0)) return;
+      const ended = this.play.state === 'ended';
+      const sec = ended ? -1 : Math.max(0, Math.floor((this.play.positionMs || 0) / 1000));
+      const key = s.aid + ':' + s.cid;
+      const now = Date.now();
+      const last = this._cloudReport || (this._cloudReport = { key: '', sec: -999, at: 0 });
+      if (!force) {
+        if (now - last.at < 6000) return;
+        if (key === last.key && sec > 0 && Math.abs(sec - last.sec) < 8) return;
+        if (sec === 0 && key !== last.key) return;
+      }
+      last.key = key; last.sec = sec; last.at = now;
+      try {
+        const r = await this.cloud().report(s, sec);
+        if (r && r.ok) logWarn('[bili] cloud progress ' + s.bvid + ' cid=' + s.cid + ' sec=' + sec);
+        else if (r && !r.ok) logWarn('[bili] cloud progress fail ' + (r.message || r.stage || ''));
+      } catch (e) {}
+    },
     checkpointPlayback() {
       const session = this.play.session;
       if (this.library.privateHistory || !session || session.live || this.play.state === 'loading' || !session.outWidth) return;
@@ -2288,6 +2386,7 @@ export default {
         this.closeChapters();
         return;
       }
+      await this.reportProgress(true).catch(() => {});
       await this.onPlayItem(Object.assign({}, session, { cid: page.cid, positionMs: 0, source: 'page' }));
     },
     async onChapterSeek(chapter) {
@@ -2451,6 +2550,7 @@ export default {
         }
         this.play.positionMs = st.positionMs;
         this.refreshCc();
+        this.reportProgress(false).catch(() => {});
         this.play.frames = st.frames;
         this._decodedFrames = st.frames;
         if (Date.now() - (this._checkpointAt || 0) >= 15000) {
@@ -2459,6 +2559,7 @@ export default {
         }
         if (st.state === 'ended') {
           this.play.state = 'ended';
+          this.reportProgress(true).catch(() => {});
           this.play.note = ''; // 播完时清掉残留提示。
           this.checkpointPlayback();
           this.stopPoll();
@@ -2501,6 +2602,7 @@ export default {
       else this.play.state = wasPlaying ? 'paused' : 'playing';
       this.play.note = '';
       logWarn('[bili] toggle → ' + this.play.state);
+      this.reportProgress(true).catch(() => {});
     },
     async seekTo(target) {
       const session = this.play.session;
@@ -2518,7 +2620,7 @@ export default {
       try {
         const r = await seekBy(this.makeCtx(gen), clamped, session.durationMs, 0);
         if (gen !== this.gen || epoch !== this.seekEpoch) return;
-        if (r.ok) { this.play.positionMs = Number.isFinite(r.positionMs) ? r.positionMs : r.target; this.play.note = ''; }
+        if (r.ok) { this.play.positionMs = Number.isFinite(r.positionMs) ? r.positionMs : r.target; this.play.note = ''; this.reportProgress(true).catch(() => {}); }
         else { this.play.positionMs = previous; this.play.note = r.message; }
       } catch (e) {
         if (gen === this.gen) this.play.note = '定位失败，请重试';
@@ -3014,7 +3116,7 @@ export default {
       this.checkpointPlayback();
       this.chaptersOpen = false;
       if (this.netMode === 'offline' && this.play.session) await saveLocalHistory(this.play.session, this.play.positionMs || 0);
-      if (this.netMode === 'account' && this.play.session && !this.play.session.live) this.cloud().heartbeat(this.play.session, this.play.positionMs || 0).catch(() => {});
+      this.reportProgress(true).catch(() => {});
       const myGen = ++this.gen;
       this.stopPoll();
       this.closeComments();
@@ -3463,6 +3565,8 @@ export default {
       this._timers.forEach((t) => clearTimeout(t));
       this._timers.clear();
       cancelNativePosts(); // 丢弃在途 form POST（幂等）
+      this.savePlayerPrefs();
+      this.reportProgress(true).catch(() => {});
       input.dispose(); // 退订系统输入法回调（幂等）
       if (this.mode === 'play') {
         closeSession(this.makeCtx(this.gen)).then(

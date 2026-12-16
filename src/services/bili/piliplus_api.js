@@ -15,6 +15,7 @@ export const API = {
   spaceInfo: '/x/space/wbi/acc/info', spaceArc: '/x/space/wbi/arc/search',
   spaceDynamic: '/x/polymer/web-dynamic/v1/feed/space',
   history: '/x/web-interface/history/cursor', heartbeat: '/x/click-interface/web/heartbeat',
+  historyReport: '/x/v2/history/report',
   later: '/x/v2/history/toview/web', laterAdd: '/x/v2/history/toview/add', laterDelete: '/x/v2/history/toview/v2/dels'
 };
 export const APP_KEY = 'dfca71928277209b';

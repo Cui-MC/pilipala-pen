@@ -26,9 +26,16 @@ export function normalizeSubtitles(list) {
   return out;
 }
 
-// 中文字幕优先：zh-CN/简体/中文/中字 > 自动生成的中文；其余语言兜底。
-export function pickSubtitle(items) {
+// 中文字幕优先：记住的语言 key（lan）> zh-CN/简体/中文/中字 > 自动生成的中文；其余语言兜底。
+export function pickSubtitle(items, preferredKey) {
   if (!Array.isArray(items) || !items.length) return null;
+  const pref = String(preferredKey || '');
+  if (pref) {
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i] || {};
+      if (String(it.lan || '') === pref || String(it.id || '') === pref) return it;
+    }
+  }
   let best = null;
   let bestScore = -1;
   for (let i = 0; i < items.length; i++) {

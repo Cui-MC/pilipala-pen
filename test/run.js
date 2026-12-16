@@ -2120,6 +2120,9 @@ async function main() {
     assert.strictEqual(items.length, 3);
     assert.strictEqual(items[0].url, 'https://i0.hdslb.com/a.json');
     assert.strictEqual(pickSubtitle(items).lan, 'zh-CN');
+    assert.strictEqual(pickSubtitle(items, 'en').lan, 'en');
+    assert.strictEqual(pickSubtitle(items, 'ai-zh').lan, 'ai-zh');
+    assert.strictEqual(pickSubtitle(items, 'xx').lan, 'zh-CN');
     assert.strictEqual(pickSubtitle([{ lan: 'en', lanDoc: 'English', url: 'x' }]).lan, 'en');
     assert.strictEqual(pickSubtitle([]), null);
     assert.strictEqual(cleanSubtitleUrl('//x/y.json'), 'https://x/y.json');

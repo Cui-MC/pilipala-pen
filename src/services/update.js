@@ -2,7 +2,7 @@ import { httpGet } from './net.js';
 import { getJson, setJson } from './storage.js';
 import { getPlayerModule } from './player.js';
 
-export const APP_VERSION = '1.1.2';
+export const APP_VERSION = '1.2.0';
 const REPO = 'Cui-MC/pilipala-pen';
 // 词典笔到 GitHub 的 DNS 会被劫持；默认首选 ghfast.top（最快最稳），
 // 它失败时才并发竞速其余镜像；也可在「我的 → 更新镜像源」里手动指定。
