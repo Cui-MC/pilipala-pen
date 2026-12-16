@@ -1,8 +1,39 @@
 <template>
   <div :class="[mode === 'play' ? 'page page-live' : 'page', theme === 'light' ? 'theme-light' : 'theme-dark']" :style="pageInsets">
     <template v-if="lockMode === 'unlocked'">
+    <!-- 检查更新（整页替换，参考 BiliNext）：打开时不渲染正常视图 -->
+    <div v-if="updateOpen" class="upd" :class="theme==='light' ? 'l-upd' : ''">
+      <div class="upd-card" :class="theme==='light' ? 'l-upd-card' : ''">
+        <div class="upd-left">
+          <div class="upd-head">
+            <text class="upd-title" :class="theme==='light' ? 'l-upd-title' : ''">{{ updHead }}</text>
+            <text v-if="updShowMeta && updRelease" class="upd-ver" :class="theme==='light' ? 'l-upd-ver' : ''">{{ updRelease.tag }}</text>
+            <text v-if="updShowMeta && updSizeText" class="upd-size" :class="theme==='light' ? 'l-upd-size' : ''">{{ updSizeText }}</text>
+          </div>
+          <text class="upd-sub" :class="theme==='light' ? 'l-upd-sub' : ''">{{ updMessage }}</text>
+          <scroller class="upd-scroll">
+            <template v-for="(ln, i) in updLines">
+              <text v-if="ln" :key="'ul' + i" class="upd-line" :class="theme==='light' ? 'l-upd-line' : ''">{{ ln }}</text>
+              <div v-else :key="'ug' + i" class="upd-gap"></div>
+            </template>
+            <text v-if="!updLines.length" class="upd-line" :class="theme==='light' ? 'l-upd-line' : ''">（本版本没有填写更新说明）</text>
+          </scroller>
+        </div>
+        <div class="upd-right">
+          <template v-if="updStage === 'ready'">
+            <div class="upd-btn upd-btn-main" :class="theme==='light' ? 'l-upd-btn-main' : ''" @click="onUpdInstall"><text class="upd-btn-t-main" :class="theme==='light' ? 'l-upd-btn-t-main' : ''">立即更新</text></div>
+            <div class="upd-btn" :class="theme==='light' ? 'l-upd-btn' : ''" @click="closeUpdatePage"><text class="upd-btn-t" :class="theme==='light' ? 'l-upd-btn-t' : ''">暂不更新</text></div>
+          </template>
+          <template v-else>
+            <div class="upd-btn" :class="theme==='light' ? 'l-upd-btn' : ''" @click="closeUpdatePage"><text class="upd-btn-t" :class="theme==='light' ? 'l-upd-btn-t' : ''">{{ updBusy ? '请稍候…' : '关闭' }}</text></div>
+            <div v-if="updStage === 'error' || updStage === 'latest'" class="upd-btn" :class="theme==='light' ? 'l-upd-btn' : ''" @click="recheckUpdate"><text class="upd-btn-t" :class="theme==='light' ? 'l-upd-btn-t' : ''">重新检查</text></div>
+          </template>
+          <text v-if="updTip" class="upd-tip" :class="theme==='light' ? 'l-upd-tip' : ''">{{ updTip }}</text>
+        </div>
+      </div>
+    </div>
     <!-- 左侧栏：浏览态=选项栏，播放态=播放控制，图文态=详情返回 -->
-    <div class="bar" :class="(theme==='light' ? 'l-bar' : '') + (wideScreen ? ' wide-bar' : '')">
+    <div v-if="!updateOpen" class="bar" :class="(theme==='light' ? 'l-bar' : '') + (wideScreen ? ' wide-bar' : '')">
       <div class="brand-row">
         <div class="brand-mark"><text class="brand-mark-text">哔</text></div>
         <text class="brand" :class="theme==='light' ? 'l-brand' : ''">劈里啪啦</text>
@@ -51,7 +82,7 @@
     </div>
 
     <!-- 浏览内容 -->
-    <div v-if="mode === 'browse'" class="content" :class="wideScreen ? 'wide-content' : ''">
+    <div v-if="mode === 'browse' && !updateOpen" class="content" :class="wideScreen ? 'wide-content' : ''">
       <div v-if="!(tab==='mine' && mineView==='qr')" class="browse-head" :class="(theme==='light' ? 'l-browse-head' : '') + (wideScreen ? ' wide-browse-head' : '')"><div class="head-title"><div class="head-mark" :class="theme==='light' ? 'l-head-mark' : ''"></div><text class="browse-title" :class="theme==='light' ? 'l-browse-title' : ''">{{ browseTitle }}</text></div><div class="head-search" @click="onHeadSearch" :class="theme==='light' ? 'l-head-search' : ''"><text class="head-search-text" :class="theme==='light' ? 'l-head-search-text' : ''">搜索视频、UP 主</text></div><div class="mode-pill" :class="theme==='light' ? 'l-mode-pill' : ''"><text class="mode-pill-text" :class="theme==='light' ? 'l-mode-pill-text' : ''">{{ netMode==='offline'?'离线':netMode==='guest'?'访客':'账号' }}</text></div></div>
       <!-- 推荐 / 热门：视频行 + 底部（刷新 | 加载更多） -->
       <!-- UP 主页：资料卡 + 投稿列表（从卡片 UP 名或播放页进入） -->
@@ -649,7 +680,7 @@ import { tripleVideo, likeVideo, coinVideo, fetchLikeState } from '../../service
 import { fetchVideoTags, fetchVideoOnline } from '../../services/bili/video.js';
 import { fetchVideoSubtitles, fetchSubtitleBody, pickSubtitle, subtitleAt } from '../../services/bili/subtitle.js';
 import { fetchDanmakuSegments, buildDanmakuText } from '../../services/bili/danmaku.js';
-import { APP_VERSION, fetchLatestRelease, isNewer, mirrorNames, getPreferredMirror, setPreferredMirror, pickUpdateAsset, mirrorAssetUrl, downloadUpdate, installUpdate } from '../../services/update.js';
+import { APP_VERSION, fetchLatestRelease, isNewer, mirrorNames, getPreferredMirror, setPreferredMirror, pickUpdateAsset, mirrorAssetUrl, downloadUpdate, installUpdate, bodyLines } from '../../services/update.js';
 import { getMigrateState, migrateHint, importLegacy } from '../../services/migrate.js';
 import { fetchDynamicFeed } from '../../services/bili/dynamic.js';
 import { API, APP_UA } from '../../services/bili/piliplus_api.js';
@@ -840,7 +871,7 @@ export default {
       qr: { state: 'idle', rows: [], size: 0, seconds: 180, message: '准备中…', key: '' },
       qrMode: 'tv',
       icons: { home: homeIcon, ranking: rankingIcon, class: classIcon, relation: relationIcon, like: likeIcon, coin: coinIcon, collect: collectIcon, homeInk: homeInkIcon, rankingInk: rankingInkIcon, classInk: classInkIcon, relationInk: relationInkIcon, likeInk: likeInkIcon, coinInk: coinInkIcon, collectInk: collectInkIcon },
-      updateInfo: null, updateNote: '', updateChecking: false, updateInstalling: false, updateMirror: 'auto', migrateState: null, migrateNote: '', theme: 'dark', dynamicItems: [], dynamicOffset: '', dynamicMore: true, dynamicLoading: false, dynamicNote: '',
+      updateInfo: null, updateNote: '', updateChecking: false, updateInstalling: false, updateMirror: 'auto', updateOpen: false, updStage: 'idle', updRelease: null, updLines: [], updMessage: '', updTip: '', migrateState: null, migrateNote: '', theme: 'dark', dynamicItems: [], dynamicOffset: '', dynamicMore: true, dynamicLoading: false, dynamicNote: '',
       // 评论（评论覆盖面板：scroller 滑动 + 行内子楼）
       replies: [],
       replyPage: 1,
@@ -856,6 +887,10 @@ export default {
   },
   computed: {
     updateMirrorLabel(){ return this.updateMirror === 'auto' ? '自动 · 点击切换' : (this.updateMirror + ' · 点击切换'); },
+    updHead(){ const st=this.updStage; if(st==='checking')return '正在检查更新…'; if(st==='latest')return '已是最新版本 · v'+APP_VERSION; if(st==='downloading')return '正在下载新版本…'; if(st==='installing')return '正在安装…'; if(st==='done')return '安装完成'; if(st==='error')return '检查更新失败'; return this.updRelease?('发现新版本 '+this.updRelease.tag):'检查更新'; },
+    updShowMeta(){ const st=this.updStage; return st==='ready'||st==='downloading'||st==='installing'||st==='done'; },
+    updSizeText(){ const r=this.updRelease; if(!r)return ''; const a=pickUpdateAsset(r, this.wideScreen?960:800); return a&&a.size>0?(a.size/1024).toFixed(0)+' KB':''; },
+    updBusy(){ const st=this.updStage; return st==='checking'||st==='downloading'||st==='installing'; },
     browseTitle(){ if(this.space.open) return this.space.user ? this.space.user.name : 'UP 的空间'; return this.tab==='rcmd'?'发现 · 推荐':this.tab==='hot'?'正在热门':this.tab==='search'?'搜索与探索':this.tab==='dynamic'?'关注动态':this.mineView==='favorites'?'收藏空间':this.mineView==='downloads'?'离线空间':'我的空间';},
     spaceTabs() {
       const login = this.session && this.session.login;
@@ -3159,11 +3194,50 @@ export default {
       }catch(e){this.updateNote='检查失败';}
       finally{this.updateChecking=false;}
     },
-    // 「检查更新」行两态：没有新版本时检查；发现新版本后再次点击 = 下载并安装。
-    async onUpdateRow(){
-      if(this.updateChecking || this.updateInstalling) return;
-      if(this.updateInfo && isNewer(this.updateInfo.tag, APP_VERSION)) return this.startInstallUpdate();
-      return this.checkUpdate();
+    // 「检查更新」行：打开独立的整页更新界面（参考 BiliNext），进入后自动检查。
+    openUpdatePage(){ this.updateOpen = true; this.recheckUpdate(); },
+    closeUpdatePage(){ if(this.updStage==='downloading' || this.updStage==='installing') return; this.updateOpen = false; },
+    async onUpdateRow(){ return this.openUpdatePage(); },
+    async recheckUpdate(){
+      if(this.updStage==='downloading' || this.updStage==='installing') return;
+      this.updStage = 'checking'; this.updMessage = '正在连接镜像源…'; this.updTip = ''; this.updLines = []; this.updRelease = null;
+      try{
+        const r = await fetchLatestRelease(this.updateMirror);
+        if(!r || !r.ok){ this.updStage = 'error'; this.updMessage = '检查更新失败'; this.updTip = (r && r.message) || '网络请求失败'; return; }
+        this.updateInfo = r;
+        this.updRelease = r;
+        this.updLines = bodyLines(r.notes);
+        this.updTip = '更新源：' + r.mirror;
+        if(isNewer(r.tag, APP_VERSION)){ this.updStage = 'ready'; this.updMessage = '新版本 ' + r.tag + ' 已发布，点击「立即更新」下载安装。'; }
+        else { this.updStage = 'latest'; this.updMessage = '当前已是最新版本，无需更新。'; }
+        logWarn('[bili] update page latest=' + r.tag + ' current=' + APP_VERSION + ' newer=' + isNewer(r.tag, APP_VERSION) + ' mirror=' + r.mirror);
+      }catch(e){ this.updStage = 'error'; this.updMessage = '检查更新失败'; this.updTip = String((e && e.message) || e); }
+    },
+    async onUpdInstall(){
+      if(this.updBusy) return;
+      const r = this.updRelease;
+      if(!r) return;
+      const asset = pickUpdateAsset(r, this.wideScreen ? 960 : 800);
+      if(!asset){ this.updStage = 'error'; this.updMessage = '该版本没有适配本机型的安装包'; this.updTip = ''; return; }
+      const urls = [];
+      const mapped = mirrorAssetUrl(asset.url, r.mirror);
+      if(mapped) urls.push(mapped);
+      if(asset.url && urls.indexOf(asset.url) < 0) urls.push(asset.url);
+      this.updStage = 'downloading'; this.updMessage = '正在下载 ' + r.tag + ' 安装包，请勿关闭应用…'; this.updTip = '';
+      try{
+        let dl = null;
+        for(let i = 0; i < urls.length; i++){
+          dl = await downloadUpdate(urls[i]);
+          if(dl && dl.ok) break;
+          if(i === 0 && urls.length > 1) this.updTip = '镜像下载失败，尝试直连 GitHub…';
+        }
+        if(!dl || !dl.ok){ this.updStage = 'error'; this.updMessage = '下载失败'; this.updTip = (dl && dl.message) || '未知错误'; return; }
+        this.updStage = 'installing'; this.updMessage = '正在安装 ' + r.tag + '…'; this.updTip = '';
+        const inst = await installUpdate(dl.filePath);
+        if(inst && inst.ok){ this.updStage = 'done'; this.updMessage = '已安装 ' + r.tag + '，请重新打开应用'; this.updTip = '重新打开应用后生效'; }
+        else { this.updStage = 'error'; this.updMessage = '安装失败'; this.updTip = (inst && inst.message) || '未知错误'; }
+        logWarn('[bili] update install ' + (inst && inst.ok ? 'ok' : 'fail') + ' tag=' + r.tag + ' asset=' + asset.name);
+      }catch(e){ this.updStage = 'error'; this.updMessage = '更新失败'; this.updTip = String((e && e.message) || e); }
     },
     async startInstallUpdate(){
       if(this.updateInstalling) return;

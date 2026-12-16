@@ -2,7 +2,7 @@ import { httpGet } from './net.js';
 import { getJson, setJson } from './storage.js';
 import { getPlayerModule } from './player.js';
 
-export const APP_VERSION = '1.0.5';
+export const APP_VERSION = '1.0.6';
 const REPO = 'Cui-MC/pilipala-pen';
 // 词典笔到 GitHub 的 DNS 会被劫持；这里登记多个镜像，默认并发竞速，
 // 也可在「我的 → 更新镜像源」里手动指定，成功过的镜像下次自动优先。
@@ -233,4 +233,33 @@ export function fetchLatestRelease(preferred) {
       });
     });
   }));
+}
+
+// 把发布说明 Markdown 切成逐行文本（Falcon 的 <text> 内容里有换行会整块不渲染，
+// 所以更新页把说明按行拆成独立 <text>；空行用占位 div 保留段落间距）。
+export function bodyLines(body, maxLines) {
+  const cap = Number(maxLines) > 0 ? Number(maxLines) : 400;
+  const raw = typeof body === 'string' ? body : '';
+  const out = [];
+  const rows = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+  for (let i = 0; i < rows.length && out.length < cap; i++) {
+    let s = rows[i];
+    s = s.replace(/^\s*#{1,6}\s*/, '');
+    s = s.replace(/^\s*>\s?/, '');
+    s = s.replace(/^\s*[-*+]\s+/, '· ');
+    s = s.replace(/^\s*\d+[.)]\s+/, (m) => m.trim() + ' ');
+    s = s.replace(/\*\*([^*]*)\*\*/g, '$1');
+    s = s.replace(/`([^`]*)`/g, '$1');
+    s = s.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
+    s = s.replace(/[ \t]+$/g, '');
+    if (!s.trim()) {
+      if (out.length && out[out.length - 1] !== '') out.push('');
+      continue;
+    }
+    out.push(s);
+  }
+  while (out.length && out[out.length - 1] === '') out.pop();
+  // 开头孤立的版本号行与弹窗标题重复，丢掉
+  if (out.length && /^v?\d+(\.\d+){0,3}$/i.test(out[0].trim())) out.shift();
+  return out;
 }
