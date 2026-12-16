@@ -42,6 +42,10 @@
           <div v-for="i in progressSteps" :key="'progress' + i" :class="(progressRatio * 20 > i ? 'progress-cell progress-cell-on' : 'progress-cell') + (theme==='light' ? (progressRatio * 20 > i ? ' l-progress-cell l-progress-cell-on' : ' l-progress-cell') : '')"
             @touchstart="onProgressStart($event, i)" @click="onProgressClick(i)"></div>
         </div>
+        <div class="dm-cc-row bar-dm-cc">
+          <div class="dm-cc-btn" :class="dm.enabled ? (theme==='light' ? 'dm-cc-on l-dm-cc-on' : 'dm-cc-on') : (theme==='light' ? 'l-dm-cc-btn' : '')" @click="onToggleDanmaku"><text class="dm-cc-text" :class="dm.enabled ? (theme==='light' ? 'dm-cc-text-on l-dm-cc-text-on' : 'dm-cc-text-on') : (theme==='light' ? 'l-dm-cc-text' : '')">弹幕 {{ dm.enabled ? '开' : '关' }}</text></div>
+          <div class="dm-cc-btn" :class="cc.enabled ? (theme==='light' ? 'dm-cc-on l-dm-cc-on' : 'dm-cc-on') : (theme==='light' ? 'l-dm-cc-btn' : '')" @click="onToggleCc"><text class="dm-cc-text" :class="cc.enabled ? (theme==='light' ? 'dm-cc-text-on l-dm-cc-text-on' : 'dm-cc-text-on') : (theme==='light' ? 'l-dm-cc-text' : '')">CC {{ cc.enabled ? '开' : '关' }}</text></div>
+        </div>
         <text class="bar-state" :class="theme==='light' ? 'l-bar-state' : ''">{{ stateLabel }}{{ play.note ? ' · ' + play.note : '' }}</text>
       </template>
     </div>
@@ -496,6 +500,7 @@
     <div v-if="mode === 'play' && !commentsOpen && !chaptersOpen" class="info-col playback-info-col" :class="(theme==='light' ? 'l-info-col' : '') + (wideScreen ? ' wide-info-col wide-playback-info' : '')">
       <scroller class="info-scroll" :class="wideScreen ? 'wide-info-scroll' : ''">
         <text class="info-title playback-title" :class="theme==='light' ? 'l-info-title' : ''">{{ infoTitle }}</text>
+        <text v-if="playStatText" class="play-meta" :class="theme==='light' ? 'l-play-meta' : ''">{{ playStatText }}</text>
         <text v-if="cc.enabled && cc.text" class="cc-bar" :class="(theme==='light' ? 'l-cc-bar' : '') + (wideScreen ? ' wide-cc-bar' : '')">{{ cc.text }}</text>
         <text v-else-if="cc.enabled && cc.state !== 'ready' && cc.note" class="cc-note" :class="(theme==='light' ? 'l-cc-note' : '') + (wideScreen ? ' wide-cc-note' : '')">{{ cc.note }}</text>
         <text v-if="dm.enabled && dm.state !== 'ready' && dm.note" class="cc-note" :class="(theme==='light' ? 'l-cc-note' : '') + (wideScreen ? ' wide-cc-note' : '')">{{ dm.note }}</text>
@@ -509,15 +514,11 @@
         <text v-if="introSummary && introHasMore && !introExpanded" class="info-intro-more" :class="theme==='light' ? 'l-info-intro-more' : ''">展开简介</text>
         <!-- 点赞 / 投币 / 收藏 三个独立操作 -->
         <div v-if="!play.session.live" class="social-row" :class="wideScreen ? 'wide-social-row' : ''">
-          <div :class="(likeDone[socialKey] ? 'social-btn social-btn-done' : 'social-btn') + (theme==='light' ? (likeDone[socialKey] ? ' l-social-btn l-social-btn-done' : ' l-social-btn') : '')" @click="onLikeVideo"><image class="social-icon" :width="14" :height="14" resize="contain" :style="{width:'14px',height:'14px'}" :src="theme==='light' ? icons.likeInk : icons.like"></image><text class="social-btn-text" :class="theme==='light' ? 'l-social-btn-text' : ''">{{ likeDone[socialKey] ? '已赞' : '点赞' }}</text></div>
-          <div :class="(coinDone[socialKey] ? 'social-btn social-btn-done' : 'social-btn') + (theme==='light' ? (coinDone[socialKey] ? ' l-social-btn l-social-btn-done' : ' l-social-btn') : '')" @click="onCoinVideo"><image class="social-icon" :width="14" :height="14" resize="contain" :style="{width:'14px',height:'14px'}" :src="theme==='light' ? icons.coinInk : icons.coin"></image><text class="social-btn-text" :class="theme==='light' ? 'l-social-btn-text' : ''">投币</text></div>
-          <div class="social-btn" @click="onFavoriteVideo" :class="theme==='light' ? 'l-social-btn' : ''"><image class="social-icon" :width="14" :height="14" resize="contain" :style="{width:'14px',height:'14px'}" :src="theme==='light' ? icons.collectInk : icons.collect"></image><text class="social-btn-text" :class="theme==='light' ? 'l-social-btn-text' : ''">收藏</text></div>
+          <div :class="(likeDone[socialKey] ? 'social-btn social-btn-done' : 'social-btn') + (theme==='light' ? (likeDone[socialKey] ? ' l-social-btn l-social-btn-done' : ' l-social-btn') : '')" @click="onLikeVideo"><image class="social-icon" :width="14" :height="14" resize="contain" :style="{width:'14px',height:'14px'}" :src="theme==='light' ? icons.likeInk : icons.like"></image><text class="social-btn-text" :class="theme==='light' ? 'l-social-btn-text' : ''">{{ likeStatText }}</text></div>
+          <div :class="(coinDone[socialKey] ? 'social-btn social-btn-done' : 'social-btn') + (theme==='light' ? (coinDone[socialKey] ? ' l-social-btn l-social-btn-done' : ' l-social-btn') : '')" @click="onCoinVideo"><image class="social-icon" :width="14" :height="14" resize="contain" :style="{width:'14px',height:'14px'}" :src="theme==='light' ? icons.coinInk : icons.coin"></image><text class="social-btn-text" :class="theme==='light' ? 'l-social-btn-text' : ''">{{ coinStatText }}</text></div>
+          <div class="social-btn" @click="onFavoriteVideo" :class="theme==='light' ? 'l-social-btn' : ''"><image class="social-icon" :width="14" :height="14" resize="contain" :style="{width:'14px',height:'14px'}" :src="theme==='light' ? icons.collectInk : icons.collect"></image><text class="social-btn-text" :class="theme==='light' ? 'l-social-btn-text' : ''">{{ favStatText }}</text></div>
         </div>
         <text v-if="socialNote" class="info-social-note" :class="theme==='light' ? 'l-info-social-note' : ''">{{ socialNote }}</text>
-        <div class="dm-cc-row">
-          <div class="dm-cc-btn" :class="dm.enabled ? (theme==='light' ? 'dm-cc-on l-dm-cc-on' : 'dm-cc-on') : (theme==='light' ? 'l-dm-cc-btn' : '')" @click="onToggleDanmaku"><text class="dm-cc-text" :class="dm.enabled ? (theme==='light' ? 'dm-cc-text-on l-dm-cc-text-on' : 'dm-cc-text-on') : (theme==='light' ? 'l-dm-cc-text' : '')">弹幕 {{ dm.enabled ? '开' : '关' }}</text></div>
-          <div class="dm-cc-btn" :class="cc.enabled ? (theme==='light' ? 'dm-cc-on l-dm-cc-on' : 'dm-cc-on') : (theme==='light' ? 'l-dm-cc-btn' : '')" @click="onToggleCc"><text class="dm-cc-text" :class="cc.enabled ? (theme==='light' ? 'dm-cc-text-on l-dm-cc-text-on' : 'dm-cc-text-on') : (theme==='light' ? 'l-dm-cc-text' : '')">CC {{ cc.enabled ? '开' : '关' }}</text></div>
-        </div>
         <!-- 评论区入口（直播无评论区，显示播放态） -->
         <div v-if="!play.session.live" class="info-ctrl" @click="openComments" :class="(theme==='light' ? 'l-info-ctrl' : '') + (wideScreen ? ' wide-info-ctrl' : '')">
           <text class="info-ctrl-text" :class="theme==='light' ? 'l-info-ctrl-text' : ''">评论区{{ replyCount ? ' · ' + replyCount : '' }}</text>
@@ -939,6 +940,32 @@ export default {
     },
     infoMid() {
       return this.play.session ? (Number(this.play.session.mid) || 0) : 0;
+    },
+    playStatText() {
+      const s = this.play.session;
+      if (!s || s.live) return '';
+      const st = s.stat || {};
+      const parts = [];
+      if (st.view) parts.push(formatCount(st.view) + '播放');
+      if (st.danmaku) parts.push(formatCount(st.danmaku) + '弹幕');
+      if (s.pubdate) {
+        const d = new Date(s.pubdate * 1000);
+        const mm = d.getMonth() + 1, dd = d.getDate();
+        parts.push(d.getFullYear() + '-' + (mm < 10 ? '0' + mm : mm) + '-' + (dd < 10 ? '0' + dd : dd));
+      }
+      return parts.join(' · ');
+    },
+    likeStatText() {
+      const st = (this.play.session && this.play.session.stat) || {};
+      return this.likeDone[this.socialKey] ? '已赞' : (st.like ? formatCount(st.like) : '点赞');
+    },
+    coinStatText() {
+      const st = (this.play.session && this.play.session.stat) || {};
+      return st.coin ? formatCount(st.coin) : '投币';
+    },
+    favStatText() {
+      const st = (this.play.session && this.play.session.stat) || {};
+      return st.favorite ? formatCount(st.favorite) : '收藏';
     },
     appVersion() { return APP_VERSION; },
     avatarSrc() {
