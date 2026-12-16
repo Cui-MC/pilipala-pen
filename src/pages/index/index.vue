@@ -1190,12 +1190,6 @@ export default {
       this.searchRecent=await recentSearches(this.searchOwner());
       if(this.netMode==='offline'){const m=await player.getPlayerModule();if(m&&m.cacheCancel)m.cacheCancel();}
       this.downloadTasks=await loadDownloads();for(const o of this.offlineItems)if(!this.downloadTasks.some(d=>d.bvid===o.bvid))this.downloadTasks.push(downloadMeta(Object.assign({},o,{status:'done'})));await this.refreshDownloads();
-      const uiCheck=await getJson(KEYS.autotest,null);if(uiCheck&&uiCheck.uiOnly){await this.runUiCheck();return;}
-      const socialCheck=await getJson(KEYS.autotest,null);if(socialCheck&&socialCheck.socialOnly){await this.runSocialCheck();return;}
-      const downloadCheck=await getJson(KEYS.autotest,null);if(downloadCheck&&downloadCheck.downloadsOnly){this.tab='mine';await this.openDownloads();const m=await player.getPlayerModule();logWarn('[bili] DOWNLOADS_PAGE_'+(m&&m.cacheInspect&&m.cacheDelete&&m.cacheStorage?'PASS':'FAIL')+' tasks='+this.downloadTasks.length+' cached='+this.offlineItems.length);return;}
-      const spaceCheck=await getJson(KEYS.autotest,null);if(spaceCheck&&spaceCheck.spaceOnly){await this.openSpace(Number(spaceCheck.mid)||2);logWarn('[bili] SPACE_PAGE_'+(this.space.state==='ready'?'PASS':'FAIL')+' state='+this.space.state+' note='+this.space.note+' user='+(this.space.user?this.space.user.name:'')+' videos='+this.space.videos.length);return;}
-      const playCheck=await getJson(KEYS.autotest,null);if(playCheck&&playCheck.playOnly){await this.onPlayItem({bvid:playCheck.bvid,title:'AUTOTEST '+playCheck.bvid,up:'',cover:'',durationSec:0});return;}
-      if(this.netMode==='offline'){this.tab='mine';await this.refreshCloud();const test=await getJson(KEYS.autotest,null);if(test&&test.offlineOnly)await this.runOfflineCheck();return;}
       if (sess.buvid3) {
         this.buvidShort = '触点 ' + sess.buvid3.slice(0, 8) + '…' + sess.buvid3.slice(-4);
       }
@@ -1269,32 +1263,7 @@ export default {
         logWarn('[bili] APPROVED_LOCAL_SYNC '+JSON.stringify(result));
         await setJson('bili_sync_approved',null);
       }
-      const at = await getJson(KEYS.autotest, null);
-      if(at&&at.pagesOnly){await this.runPagesCheck();return;}
-      if (at && (at === true || at.enabled === true)) {
-        const soakSec = at && typeof at === 'object' ? Number(at.soak) || 0 : 0;
-        // soakBv：把 soak 固定到指定稿件（跨轮可复现同一稿件 → 才能做换网/换版本的 A/B 对比）
-        const soakBv = at && typeof at === 'object' && /^BV[0-9A-Za-z]{10}$/.test(at.soakBv || '') ? at.soakBv : '';
-        // liveOnly：只跑直播专项（跳过视频全流程），用于直播链路真机验证
-        const liveOnly = at && typeof at === 'object' && at.liveOnly === true;
-        const liveRoom = at && typeof at === 'object' ? Math.floor(Number(at.liveRoom) || 0) : 0;
-        // wbiStress：连打 N 次 nav 取 WBI 密钥，统计失败率与走的传输（诊断 nav 间歇失败用）
-        const wbiStress = at && typeof at === 'object' ? Math.floor(Number(at.wbiStress) || 0) : 0;
-        // liveHold：直播自检的取证窗口（ms，默认 15000）——诊断时拉长便于外部干预
-        const liveHold = at && typeof at === 'object' ? Math.floor(Number(at.liveHold) || 0) : 0;
-        // pollEvery：巡检打点间隔秒数（默认 5）——诊断时设 1 便于看时序
-        this._pollEvery = at && typeof at === 'object' ? Math.max(1, Math.floor(Number(at.pollEvery) || 5)) : 5;
-        logWarn('[bili] autotest seeded → ' + (liveOnly
-          ? 'liveOnly room=' + (liveRoom || '-')
-          : wbiStress > 0 ? 'wbiStress n=' + wbiStress
-          : 'run' + (soakSec > 0 ? ' soak=' + soakSec + 's' : '') + (soakBv ? ' bv=' + soakBv : '')));
-        if (at.playbackOnly) this.runPlaybackDeviceTest(at);
-        else if (liveOnly) this.runLiveAutotest(liveRoom, liveHold);
-        else if (wbiStress > 0) this.runWbiStress(wbiStress);
-        else this.runAutotest(soakSec, soakBv); // 自检内部自带首屏加载（避免与这里并发双 load 竞态）
-      } else {
-        await this.selectTab('rcmd'); // 首屏加载：此刻登录 Cookie 已就位 → 个性化推荐
-      }
+      await this.selectTab('rcmd'); // 首屏加载：此刻登录 Cookie 已就位 → 个性化推荐
     },
 
     /* ---------- 列表 ---------- */
