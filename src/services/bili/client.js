@@ -335,6 +335,24 @@ export function createClient(opts) {
     }
   }
 
+  // 文本 GET（字幕 JSON 等 CDN 纯文本）：绝对地址透传，复用当前 headers/cookie
+  async function getText(url, reqOpts) {
+    if(o.canNetwork && !o.canNetwork())return fail('offline',{message:'离线模式禁止联网'});
+    const ro = reqOpts || {};
+    const t0 = now();
+    const g = ro.get || get;
+    let res;
+    try {
+      res = await g(url, { headers: Object.assign({}, headers, ro.headers || {}), timeout: ro.timeout || timeout });
+    } catch (e) {
+      return fail('transport', { message: (e && e.message) || String(e), ms: now() - t0 });
+    }
+    if (res.statusCode && (res.statusCode < 200 || res.statusCode >= 300)) {
+      return fail('http', { status: res.statusCode, message: res.errorMessage || 'HTTP ' + res.statusCode, ms: now() - t0 });
+    }
+    return { ok: true, body: typeof res.body === 'string' ? res.body : '', httpStatus: res.statusCode, ms: now() - t0 };
+  }
+
   let signMemo = null;
   async function signedRequest(path, params, options) {
     await ensureBuvid();
@@ -404,6 +422,7 @@ export function createClient(opts) {
     request: request,
     postForm: postForm,
     getBinary: getBinary,
+    getText: getText,
     setCookie: setCookie,
     getHeaders: () => headers,
     fetchWbiKeys: fetchWbiKeys,

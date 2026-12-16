@@ -427,6 +427,7 @@
         </template>
         <template v-else>
           <text v-if="play.note" class="mine-notice" :class="theme==='light' ? 'l-mine-notice' : ''">{{ play.note }}</text>
+          <div class="mine-row" @click="onToggleCc" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">CC 字幕</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ cc.enabled ? (cc.state === 'ready' ? '开 · ' + cc.lang : (cc.state === 'loading' ? '加载中…' : '开')) : '关' }}</text></div>
           <div class="mine-row" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">音量 {{ library.volume }}%</text>
             <div class="tool-button" @click="onVolume(-10)"><text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">－</text></div>
             <div class="tool-button" @click="onVolume(10)"><text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">＋</text></div>
@@ -498,6 +499,8 @@
     <div v-if="mode === 'play' && !commentsOpen && !chaptersOpen" class="info-col playback-info-col" :class="(theme==='light' ? 'l-info-col' : '') + (wideScreen ? ' wide-info-col wide-playback-info' : '')">
       <scroller class="info-scroll" :class="wideScreen ? 'wide-info-scroll' : ''">
         <text class="info-title playback-title" :class="theme==='light' ? 'l-info-title' : ''">{{ infoTitle }}</text>
+        <text v-if="cc.enabled && cc.text" class="cc-bar" :class="(theme==='light' ? 'l-cc-bar' : '') + (wideScreen ? ' wide-cc-bar' : '')">{{ cc.text }}</text>
+        <text v-else-if="cc.enabled && cc.state !== 'ready' && cc.note" class="cc-note" :class="(theme==='light' ? 'l-cc-note' : '') + (wideScreen ? ' wide-cc-note' : '')">{{ cc.note }}</text>
         <div class="info-up-hit" @click="openSpace(infoMid)"><text class="info-up" :class="(theme==='light' ? 'l-info-up' : '') + (infoMid ? ' info-up-link' : '')">{{ infoUp }}</text></div>
         <!-- 简介摘要：折叠两行，点击展开全文 -->
         <text
@@ -641,6 +644,7 @@ import { resolveVideoUrl } from '../../services/play_session.js';
 import { favoriteFolders, favoriteVideos, relatedVideos, recentSearches, rememberSearch, clearSearches } from '../../services/library_extra.js';
 import { tripleVideo, likeVideo, coinVideo, fetchLikeState } from '../../services/bili/social.js';
 import { fetchVideoTags, fetchVideoOnline } from '../../services/bili/video.js';
+import { fetchVideoSubtitles, fetchSubtitleBody, pickSubtitle, subtitleAt } from '../../services/bili/subtitle.js';
 import { APP_VERSION, fetchLatestRelease, isNewer, mirrorNames, getPreferredMirror, setPreferredMirror, pickUpdateAsset, mirrorAssetUrl, downloadUpdate, installUpdate } from '../../services/update.js';
 import { getMigrateState, migrateHint, importLegacy } from '../../services/migrate.js';
 import { fetchDynamicFeed } from '../../services/bili/dynamic.js';
@@ -814,6 +818,8 @@ export default {
       buvidShort: '',
       seekStepSec: SEEK_STEP_MS / 1000,
       play: idlePlay(),
+      // CC 字幕：开关 + 字幕体（UI 带显示，不压视频帧）
+      cc: { enabled: true, state: 'idle', note: '', lang: '', body: [], text: '', items: [] },
       // 直播设置（转码服务器地址 / 起播缓冲 / 画质）+ 重定向解析缓存（服务端外网端口会变）
       live: normalizeLive(null),
       liveActiveAddr: '', // 本次会话实际使用的服务器地址（缓存探测或重解析的结果）
@@ -1982,7 +1988,47 @@ export default {
       if(this.netMode!=='offline')this.loadReplies(r.session.aid || 0, 1); // 评论首屏（不阻塞播放；无 aid 内部直接返回）
       this.refreshLikeState(r.session, myGen).catch(() => {});
       this.startPoll(myGen);
+      this.cc = { enabled: this.cc ? this.cc.enabled !== false : true, state: 'idle', note: '', lang: '', body: [], text: '', items: [] };
+      if (this.netMode !== 'offline' && !r.session.live && r.session.cid > 0) this.loadSubtitles(r.session, myGen);
       logWarn('[bili] play start ' + r.session.bvid + ' qn=' + r.session.qn + ' dur=' + r.session.durationMs + 'ms');
+    },
+    async loadSubtitles(session, myGen) {
+      this.cc.state = 'loading';
+      this.cc.note = '字幕加载中…';
+      this.cc.text = '';
+      try {
+        const meta = await fetchVideoSubtitles(this.client, session.bvid, session.cid);
+        if (this.gen !== myGen) return;
+        if (!meta.ok) {
+          this.cc.state = 'none';
+          this.cc.note = meta.code === -101 ? 'CC 字幕需登录后可用' : 'CC 字幕不可用';
+          return;
+        }
+        const pick = pickSubtitle(meta.items);
+        if (!pick) { this.cc.state = 'none'; this.cc.note = '该视频没有 CC 字幕'; return; }
+        const r = await fetchSubtitleBody(this.client, pick.url);
+        if (this.gen !== myGen) return;
+        if (!r.ok) { this.cc.state = 'none'; this.cc.note = '字幕加载失败'; return; }
+        this.cc.body = r.body || [];
+        this.cc.lang = pick.lanDoc || pick.lan || '字幕';
+        this.cc.state = 'ready';
+        this.cc.note = '';
+        this.refreshCc();
+        logWarn('[bili] cc loaded ' + r.body.length + ' lines lang=' + this.cc.lang);
+      } catch (e) {
+        if (this.gen === myGen) { this.cc.state = 'none'; this.cc.note = '字幕加载失败'; }
+      }
+    },
+    refreshCc() {
+      if (!this.cc.body || !this.cc.body.length) return;
+      const t = subtitleAt(this.cc.body, this.play.positionMs);
+      if (t !== this.cc.text) this.cc.text = t;
+    },
+    onToggleCc() {
+      this.cc.enabled = !this.cc.enabled;
+      if (this.cc.enabled && this.cc.state === 'none' && this.play.session && !this.play.session.live && this.netMode !== 'offline') {
+        this.loadSubtitles(this.play.session, this.gen);
+      }
     },
     async onAccountStats() {
       if (!this.profile) return;
@@ -2320,6 +2366,7 @@ export default {
           metricAt = metricNow;
         }
         this.play.positionMs = st.positionMs;
+        this.refreshCc();
         this.play.frames = st.frames;
         this._decodedFrames = st.frames;
         if (Date.now() - (this._checkpointAt || 0) >= 15000) {

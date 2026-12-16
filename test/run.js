@@ -2108,6 +2108,51 @@ async function main() {
       assert.ok(p.y + p.height <= 800 - BAR_WIDTH, tag + ' 物理 y 越出列尾: ' + (p.y + p.height));
     }
   });
+
+  // ---------------- CC 字幕 ----------------
+  await test('CC 字幕: 归一化、选中文、时间定位与请求契约', async () => {
+    const { normalizeSubtitles, pickSubtitle, normalizeSubtitleBody, subtitleAt, cleanSubtitleUrl, fetchVideoSubtitles, fetchSubtitleBody } = await import('../src/services/bili/subtitle.js');
+    const items = normalizeSubtitles([
+      { id: 1, lan: 'en', lan_doc: 'English', subtitle_url: '//i0.hdslb.com/a.json' },
+      { id: 2, lan: 'ai-zh', lan_doc: '中文（自动生成）', subtitle_url: 'https://i0.hdslb.com/b.json' },
+      { id: 3, lan: 'zh-CN', lan_doc: '简体中文', subtitle_url: 'https://i0.hdslb.com/c.json' }
+    ]);
+    assert.strictEqual(items.length, 3);
+    assert.strictEqual(items[0].url, 'https://i0.hdslb.com/a.json');
+    assert.strictEqual(pickSubtitle(items).lan, 'zh-CN');
+    assert.strictEqual(pickSubtitle([{ lan: 'en', lanDoc: 'English', url: 'x' }]).lan, 'en');
+    assert.strictEqual(pickSubtitle([]), null);
+    assert.strictEqual(cleanSubtitleUrl('//x/y.json'), 'https://x/y.json');
+    assert.strictEqual(cleanSubtitleUrl('ftp://x'), '');
+    const body = normalizeSubtitleBody({ body: [
+      { from: 0, to: 1.5, content: '第一句\n换行' },
+      { from: 1.5, to: 3, content: '第二句' },
+      { from: 2, to: 2, content: 'bad' },
+      { from: 4, to: 5, content: '   ' }
+    ] });
+    assert.strictEqual(body.length, 2);
+    assert.strictEqual(body[0].from, 0);
+    assert.strictEqual(body[0].to, 1500);
+    assert.strictEqual(body[0].content, '第一句 换行');
+    assert.strictEqual(subtitleAt(body, 0), '第一句 换行');
+    assert.strictEqual(subtitleAt(body, 1200), '第一句 换行');
+    assert.strictEqual(subtitleAt(body, 1500), '第二句');
+    assert.strictEqual(subtitleAt(body, 3000), '');
+    assert.strictEqual(subtitleAt([], 0), '');
+    assert.strictEqual((await fetchVideoSubtitles({}, 'bad', 1)).ok, false);
+    assert.strictEqual((await fetchVideoSubtitles({}, 'BV1xx411c7mD', 0)).ok, false);
+    const calls = [];
+    const fakeMeta = { signedRequest: async (path, params) => { calls.push({ path, params }); return { ok: true, data: { subtitle: { subtitles: [{ id: 1, lan: 'zh-CN', lan_doc: '简体中文', subtitle_url: '//i0.hdslb.com/c.json' }] } } }; } };
+    const m = await fetchVideoSubtitles(fakeMeta, 'BV1xx411c7mD', 77);
+    assert.ok(m.ok && m.items.length === 1 && m.items[0].url === 'https://i0.hdslb.com/c.json');
+    assert.strictEqual(calls[0].path, '/x/player/wbi/v2');
+    assert.deepStrictEqual(calls[0].params, { bvid: 'BV1xx411c7mD', cid: 77 });
+    const fakeBody = { getText: async (url) => ({ ok: true, body: JSON.stringify({ body: [{ from: 0.5, to: 2, content: '你好' }] }) }) };
+    const sb = await fetchSubtitleBody(fakeBody, '//i0.hdslb.com/c.json');
+    assert.ok(sb.ok && sb.body.length === 1 && sb.body[0].from === 500);
+    assert.strictEqual((await fetchSubtitleBody({ getText: async () => ({ ok: true, body: 'not-json' }) }, 'https://x/y.json')).stage, 'parse');
+    assert.strictEqual((await fetchSubtitleBody({ getText: async () => ({ ok: true, body: '' }) }, '')).ok, false);
+  });
 }
 
 main().then(
