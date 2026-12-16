@@ -2744,6 +2744,130 @@ static JSValue js_fileSize(JSContext *ctx, JSValueConst t, int n, JSValueConst *
     return r;
 }
 
+/* ---------------- 应用内更新：异步下载 ----------------
+ * 设备上的 Falcon downloadFile 对镜像前缀 URL（https://ghfast.top/https://github.com/...）
+ * 会挂起，而系统自带 /bin/curl 与 /bin/wget。这里 fork/exec 系统下载器异步下载到指定文件：
+ *   startDownload(url, dest) -> { ok, pid }
+ *   downloadStatus() -> { running, rc, size, dest }
+ * JS 每 300ms 轮询 downloadStatus()：size / 总大小驱动进度条，running=false && rc=0 即完成。
+ */
+static pid_t g_dl_pid = 0;
+static int g_dl_rc = -1; /* -1 未结束/未知；>=0 下载器退出码 */
+static char g_dl_dest[256] = "";
+
+static int dl_url_ok(const char *u) {
+    size_t i, n;
+    if (!u || !u[0]) return 0;
+    if (strncmp(u, "http://", 7) != 0 && strncmp(u, "https://", 8) != 0) return 0;
+    n = strlen(u);
+    if (n >= 1000) return 0;
+    for (i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)u[i];
+        if (c <= ' ' || c == 0x7f) return 0;
+    }
+    return 1;
+}
+
+static int dl_path_ok(const char *p) {
+    if (!p || p[0] != '/' || strstr(p, "..") || strlen(p) >= sizeof(g_dl_dest)) return 0;
+    if (strncmp(p, "/tmp/", 5) != 0 && strncmp(p, "/userdisk/", 10) != 0 && strncmp(p, "/userdata/", 10) != 0) return 0;
+    return 1;
+}
+
+static JSValue js_startDownload(JSContext *ctx, JSValueConst t, int n, JSValueConst *a) {
+    JSValue r = JS_NewObject(ctx);
+    char *url = NULL, *dest = NULL;
+    char *argv[12];
+    int ac = 0, use_curl = 0;
+    pid_t pid;
+    (void)t;
+    if (n < 2) { mk_bool(ctx, "ok", 0, r); mk_str(ctx, "error", "缺少参数", r); return r; }
+    url = (char *)JS_ToCString(ctx, a[0]);
+    dest = (char *)JS_ToCString(ctx, a[1]);
+    if (!dl_url_ok(url) || !dl_path_ok(dest)) {
+        if (url) JS_FreeCString(ctx, url);
+        if (dest) JS_FreeCString(ctx, dest);
+        mk_bool(ctx, "ok", 0, r); mk_str(ctx, "error", "参数不合法", r);
+        return r;
+    }
+    if (g_dl_pid > 0) {
+        int st = 0;
+        pid_t w = waitpid(g_dl_pid, &st, WNOHANG);
+        if (w == 0) {
+            JS_FreeCString(ctx, url); JS_FreeCString(ctx, dest);
+            mk_bool(ctx, "ok", 0, r); mk_str(ctx, "error", "已有下载在进行", r);
+            return r;
+        }
+        g_dl_pid = 0;
+    }
+    if (access("/bin/curl", X_OK) == 0) use_curl = 1;
+    else if (access("/usr/bin/curl", X_OK) == 0) use_curl = 1;
+    unlink(dest);
+    if (use_curl) {
+        argv[ac++] = (char *)(access("/bin/curl", X_OK) == 0 ? "/bin/curl" : "/usr/bin/curl");
+        argv[ac++] = (char *)"-L"; argv[ac++] = (char *)"-sS";
+        argv[ac++] = (char *)"--connect-timeout"; argv[ac++] = (char *)"12";
+        argv[ac++] = (char *)"--max-time"; argv[ac++] = (char *)"90";
+        argv[ac++] = (char *)"-o"; argv[ac++] = dest;
+        argv[ac++] = url; argv[ac] = NULL;
+    } else if (access("/bin/wget", X_OK) == 0 || access("/usr/bin/wget", X_OK) == 0) {
+        argv[ac++] = (char *)(access("/bin/wget", X_OK) == 0 ? "/bin/wget" : "/usr/bin/wget");
+        argv[ac++] = (char *)"-O"; argv[ac++] = dest;
+        argv[ac++] = (char *)"-T"; argv[ac++] = (char *)"90";
+        argv[ac++] = url; argv[ac] = NULL;
+    } else {
+        JS_FreeCString(ctx, url); JS_FreeCString(ctx, dest);
+        mk_bool(ctx, "ok", 0, r); mk_str(ctx, "error", "没有 curl/wget", r);
+        return r;
+    }
+    snprintf(g_dl_dest, sizeof(g_dl_dest), "%s", dest);
+    g_dl_rc = -1;
+    pid = fork();
+    if (pid < 0) {
+        JS_FreeCString(ctx, url); JS_FreeCString(ctx, dest);
+        mk_bool(ctx, "ok", 0, r); mk_str(ctx, "error", "fork 失败", r);
+        return r;
+    }
+    if (pid == 0) {
+        int devnull = open("/dev/null", O_RDWR);
+        if (devnull >= 0) { dup2(devnull, 0); dup2(devnull, 1); dup2(devnull, 2); close(devnull); }
+        execv(argv[0], argv);
+        _exit(127);
+    }
+    g_dl_pid = pid;
+    JS_FreeCString(ctx, url); JS_FreeCString(ctx, dest);
+    mk_bool(ctx, "ok", 1, r);
+    mk_int(ctx, "pid", (long)pid, r);
+    return r;
+}
+
+static JSValue js_downloadStatus(JSContext *ctx, JSValueConst t, int n, JSValueConst *a) {
+    JSValue r = JS_NewObject(ctx);
+    int running = 0;
+    long long sz = -1;
+    (void)t; (void)n; (void)a;
+    if (g_dl_pid > 0) {
+        int st = 0;
+        pid_t w = waitpid(g_dl_pid, &st, WNOHANG);
+        if (w == 0) running = 1;
+        else if (w == g_dl_pid) {
+            g_dl_pid = 0;
+            if (WIFEXITED(st)) g_dl_rc = WEXITSTATUS(st);
+            else if (WIFSIGNALED(st)) g_dl_rc = 128 + WTERMSIG(st);
+            else g_dl_rc = 99;
+        }
+    }
+    if (g_dl_dest[0]) {
+        struct stat st;
+        if (stat(g_dl_dest, &st) == 0 && S_ISREG(st.st_mode)) sz = (long long)st.st_size;
+    }
+    mk_bool(ctx, "running", running, r);
+    mk_int(ctx, "rc", (long)g_dl_rc, r);
+    mk_int(ctx, "size", (long)sz, r);
+    mk_str(ctx, "dest", g_dl_dest, r);
+    return r;
+}
+
 static JSValue js_setDanmaku(JSContext *ctx, JSValueConst t, int n, JSValueConst *a) {
     JSValue r = JS_NewObject(ctx);
     const char *text = NULL;
@@ -2811,6 +2935,10 @@ static int player_module_init(JSContext *ctx, JSModuleDef *m) {
     JS_SetModuleExport(ctx, m, "installAmr", JS_NewCFunction(ctx, js_installAmr, "installAmr", 1));
     JS_SetPropertyStr(ctx, def, "fileSize", JS_NewCFunction(ctx, js_fileSize, "fileSize", 1));
     JS_SetModuleExport(ctx, m, "fileSize", JS_NewCFunction(ctx, js_fileSize, "fileSize", 1));
+    JS_SetPropertyStr(ctx, def, "startDownload", JS_NewCFunction(ctx, js_startDownload, "startDownload", 2));
+    JS_SetModuleExport(ctx, m, "startDownload", JS_NewCFunction(ctx, js_startDownload, "startDownload", 2));
+    JS_SetPropertyStr(ctx, def, "downloadStatus", JS_NewCFunction(ctx, js_downloadStatus, "downloadStatus", 0));
+    JS_SetModuleExport(ctx, m, "downloadStatus", JS_NewCFunction(ctx, js_downloadStatus, "downloadStatus", 0));
     JS_SetPropertyStr(ctx, def, "setDanmaku", JS_NewCFunction(ctx, js_setDanmaku, "setDanmaku", 1));
     JS_SetModuleExport(ctx, m, "setDanmaku", JS_NewCFunction(ctx, js_setDanmaku, "setDanmaku", 1));
     JS_SetPropertyStr(ctx, def, "setDanmakuOn", JS_NewCFunction(ctx, js_setDanmakuOn, "setDanmakuOn", 1));
@@ -2847,6 +2975,8 @@ static JSModuleDef *player_module_load(JSContext *ctx, const char *moduleName) {
         JS_AddModuleExport(ctx, m, "readLegacyPreferences");
         JS_AddModuleExport(ctx, m, "installAmr");
         JS_AddModuleExport(ctx, m, "fileSize");
+        JS_AddModuleExport(ctx, m, "startDownload");
+        JS_AddModuleExport(ctx, m, "downloadStatus");
         JS_AddModuleExport(ctx, m, "setDanmaku");
         JS_AddModuleExport(ctx, m, "setDanmakuOn");
         JS_AddModuleExport(ctx, m, "clearDanmaku");

@@ -684,7 +684,7 @@ import { tripleVideo, likeVideo, coinVideo, fetchLikeState } from '../../service
 import { fetchVideoTags, fetchVideoOnline } from '../../services/bili/video.js';
 import { fetchVideoSubtitles, fetchSubtitleBody, pickSubtitle, subtitleAt } from '../../services/bili/subtitle.js';
 import { fetchDanmakuSegments, buildDanmakuText } from '../../services/bili/danmaku.js';
-import { APP_VERSION, fetchLatestRelease, isNewer, mirrorNames, getPreferredMirror, setPreferredMirror, pickUpdateAsset, mirrorAssetUrl, downloadUpdate, installUpdate, bodyLines } from '../../services/update.js';
+import { APP_VERSION, fetchLatestRelease, isNewer, mirrorNames, getPreferredMirror, setPreferredMirror, pickUpdateAsset, mirrorAssetUrl, downloadUpdate, installUpdate, bodyLines, UPDATE_MIRRORS } from '../../services/update.js';
 import { getMigrateState, migrateHint, importLegacy } from '../../services/migrate.js';
 import { fetchDynamicFeed } from '../../services/bili/dynamic.js';
 import { API, APP_UA } from '../../services/bili/piliplus_api.js';
@@ -3226,8 +3226,7 @@ export default {
       const asset = pickUpdateAsset(r, this.wideScreen ? 960 : 800);
       if(!asset){ this.updStage = 'error'; this.updMessage = '该版本没有适配本机型的安装包'; this.updTip = ''; return; }
       const urls = [];
-      const mapped = mirrorAssetUrl(asset.url, r.mirror);
-      if(mapped) urls.push(mapped);
+      UPDATE_MIRRORS.forEach((m) => { const u = mirrorAssetUrl(asset.url, m.name); if(u && urls.indexOf(u) < 0) urls.push(u); });
       if(asset.url && urls.indexOf(asset.url) < 0) urls.push(asset.url);
       this.updStage = 'downloading'; this.updMessage = '正在下载 ' + r.tag + ' 安装包，请勿关闭应用…'; this.updTip = '';
       this.updLoaded = 0; this.updTotal = Number(asset.size) || 0;
@@ -3237,7 +3236,7 @@ export default {
           this.updLoaded = 0;
           dl = await downloadUpdate(urls[i], asset.size || 0, (loaded, total) => { this.updLoaded = loaded; if(total > 0) this.updTotal = total; });
           if(dl && dl.ok) break;
-          if(i === 0 && urls.length > 1) this.updTip = '镜像下载失败，尝试直连 GitHub…';
+          if(i < urls.length - 1) this.updTip = '下载失败，尝试下一个源…';
         }
         if(!dl || !dl.ok){ this.updStage = 'error'; this.updMessage = '下载失败'; this.updTip = (dl && dl.message) || '未知错误'; return; }
         this.updStage = 'installing'; this.updMessage = '正在安装 ' + r.tag + '…'; this.updTip = '';
@@ -3253,8 +3252,7 @@ export default {
       const asset = pickUpdateAsset(r, this.wideScreen ? 960 : 800);
       if(!asset){ this.updateNote = '该版本没有适配本机型的安装包'; return; }
       const urls = [];
-      const mapped = mirrorAssetUrl(asset.url, r.mirror);
-      if(mapped) urls.push(mapped);
+      UPDATE_MIRRORS.forEach((m) => { const u = mirrorAssetUrl(asset.url, m.name); if(u && urls.indexOf(u) < 0) urls.push(u); });
       if(asset.url && urls.indexOf(asset.url) < 0) urls.push(asset.url);
       this.updateInstalling = true;
       this.updateNote = '下载 ' + r.tag + '…';

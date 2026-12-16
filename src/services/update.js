@@ -2,7 +2,7 @@ import { httpGet } from './net.js';
 import { getJson, setJson } from './storage.js';
 import { getPlayerModule } from './player.js';
 
-export const APP_VERSION = '1.0.7';
+export const APP_VERSION = '1.0.8';
 const REPO = 'Cui-MC/pilipala-pen';
 // 词典笔到 GitHub 的 DNS 会被劫持；默认首选 ghfast.top（最快最稳），
 // 它失败时才并发竞速其余镜像；也可在「我的 → 更新镜像源」里手动指定。
@@ -158,10 +158,52 @@ export async function fileSizeOf(path) {
   } catch (e) { return -1; }
 }
 
-// 下载更新包到磁盘（二进制经 QuickJS 字符串会损坏，所以必须走原生 downloadFile）。
-// total/onProgress 可选：下载期间每 400ms 用 native fileSize 轮询落盘大小，
-// 回调 onProgress(loadedBytes, totalBytes) 驱动更新页进度条。
+// 原生异步下载（native startDownload → fork/exec 系统 curl/wget）：
+// Falcon downloadFile 对镜像前缀 URL（https://ghfast.top/https://github.com/...）会挂起，
+// 原生下载每 300ms 轮询 downloadStatus() 读落盘大小，进度真实可见。
+// 旧原生库（无 startDownload）返回 null，由调用方回退 Falcon downloadFile。
+export async function nativeDownload(url, dest, total, onProgress) {
+  let mod = null;
+  try { mod = await getPlayerModule(); } catch (e) { mod = null; }
+  if (!mod || typeof mod.startDownload !== 'function' || typeof mod.downloadStatus !== 'function') return null;
+  let started = null;
+  try { started = await mod.startDownload(url, dest); } catch (e) { started = null; }
+  if (!started || !started.ok) return null;
+  const report = (loaded) => {
+    if (typeof onProgress !== 'function') return;
+    try { onProgress(Math.max(0, Number(loaded) || 0), Number(total) || 0); } catch (e) {}
+  };
+  return new Promise((resolve) => {
+    let done = false;
+    let guard = null;
+    const finish = (v) => {
+      if (done) return;
+      done = true;
+      if (timer) clearInterval(timer);
+      if (guard) clearTimeout(guard);
+      resolve(v);
+    };
+    const timer = setInterval(() => {
+      Promise.resolve(mod.downloadStatus()).then((st) => {
+        if (done) return;
+        const o = st && typeof st === 'object' ? st : {};
+        const sz = Number(o.size) || 0;
+        if (o.running) { report(sz); return; }
+        if (Number(o.rc) === 0 && sz > 0) { report(total || sz); finish({ ok: true, filePath: o.dest || dest, size: sz }); }
+        else finish({ ok: false, message: '下载失败（退出码 ' + o.rc + '）' });
+      }).catch(() => {});
+    }, 300);
+    guard = setTimeout(() => finish({ ok: false, message: '下载超时' }), 100000);
+  });
+}
+
+// 下载更新包到磁盘（二进制经 QuickJS 字符串会损坏，所以必须走原生下载）。
+// total/onProgress 可选：回调 onProgress(loadedBytes, totalBytes) 驱动更新页进度条。
 export async function downloadUpdate(url, total, onProgress) {
+  const nativeDest = '/tmp/' + UPDATE_SAVE_NAME;
+  const nr = await nativeDownload(url, nativeDest, total, onProgress);
+  if (nr) return nr;
+  // 回退：旧原生库没有 startDownload 时走 Falcon downloadFile（无实时进度）。
   let last = { ok: false, message: '下载失败' };
   const report = (loaded) => {
     if (typeof onProgress !== 'function') return;
