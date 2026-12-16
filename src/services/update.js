@@ -2,7 +2,7 @@ import { httpGet } from './net.js';
 import { getJson, setJson } from './storage.js';
 import { getPlayerModule } from './player.js';
 
-export const APP_VERSION = '1.0.4';
+export const APP_VERSION = '1.0.5';
 const REPO = 'Cui-MC/pilipala-pen';
 // 词典笔到 GitHub 的 DNS 会被劫持；这里登记多个镜像，默认并发竞速，
 // 也可在「我的 → 更新镜像源」里手动指定，成功过的镜像下次自动优先。
