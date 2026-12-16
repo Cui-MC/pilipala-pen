@@ -34,15 +34,17 @@ $common = @(
   'cc', '-target', $Target, '-O2', '-g0', '-Wl,-s', '-fPIC', '-shared', '-fvisibility=hidden',
   "-Wl,--version-script=$base\native\exports.map",
   '-I', "$base\native\iot-miniapp-sdk\include"
+  '-I', "$base\native\third_party"
 )
 $playerExtra = @()
 if ($DrmBackend) { $playerExtra = @('-DPENBILI_DRM_BACKEND', "$StubDirectory\libdrm.so") }
 $zargs = $common + @(
   '-o', "$OutputDirectory\libjsapi_player.so",
   "$base\native\csrc\player.c",
+  "$base\native\csrc\danmaku.c",
   "$StubDirectory\libquickjs.so"
 ) + $playerExtra + @(
-  '-lpthread', '-ldl',
+  '-lpthread', '-ldl', '-lm',
   '-Wl,-soname,libjsapi_player.so'
 )
 & $zig @zargs

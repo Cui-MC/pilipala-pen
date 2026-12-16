@@ -1576,3 +1576,46 @@
 .wide-cc-note { width: 238px; }
 .l-cc-bar { background-color: #FFF0F5; color: #B03060; }
 .l-cc-note { color: #9499A0; }
+
+
+/* 播放页独立开关：弹幕 / CC（互不影响，显示互不冲突） */
+.dm-cc-row { flex-direction: row; align-items: center; margin-bottom: 4px; }
+.dm-cc-btn { flex: 1; height: 26px; border-radius: 8px; background-color: #22242A; margin-right: 4px; justify-content: center; align-items: center; }
+.dm-cc-on { background-color: #FB7299; }
+.l-dm-cc-btn { background-color: #F1F2F3; }
+.l-dm-cc-on { background-color: #FB7299; }
+.dm-cc-text { font-size: 11px; color: #A6A9B4; }
+.dm-cc-text-on { color: #FFFFFF; }
+.l-dm-cc-text { color: #61666D; }
+.l-dm-cc-text-on { color: #FFFFFF; }
+
+
+/* ===== 参考 B 站 web 端的界面风格（2026-12） ===== */
+/* 频道导航：web 激活蓝 #00AEEC + 左侧指示条，去掉粉色药丸底 */
+.tab { background-color: transparent; border-radius: 0; padding-left: 10px; border-left-width: 3px; border-left-color: rgba(0,0,0,0); }
+.tab-on { background-color: transparent; border-left-color: #00AEEC; padding-left: 10px; }
+.tab-text-on { color: #00AEEC; font-weight: bold; }
+.l-tab { background-color: transparent; padding-left: 10px; }
+.l-tab-on { background-color: transparent; border-left-color: #00AEEC; padding-left: 10px; }
+.l-tab-text-on { color: #00AEEC; }
+/* web 顶栏式搜索框 */
+.head-search { height: 24px; border-radius: 12px; background-color: #22242A; padding-left: 10px; padding-right: 10px; margin-left: 10px; align-items: center; justify-content: center; }
+.head-search-text { font-size: 10px; color: #9499A0; }
+.l-head-search { background-color: #F1F2F3; }
+.l-head-search-text { color: #9499A0; }
+/* web 推荐卡片网格（封面在顶、标题两行、灰字元信息） */
+.wrow { flex-direction: row; padding-left: 4px; padding-right: 4px; }
+.wcard { flex-direction: column; width: 148px; margin-right: 8px; margin-bottom: 8px; }
+.wcover { width: 148px; height: 83px; border-radius: 6px; background-color: #1F2024; }
+.wide-wcover { width: 180px; height: 101px; }
+.wtitle { font-size: 12px; line-height: 14px; lines: 2; text-overflow: ellipsis; color: #F1F2F3; margin-top: 4px; }
+.wmeta { font-size: 10px; line-height: 13px; lines: 1; text-overflow: ellipsis; color: #9499A0; margin-top: 2px; }
+.l-wtitle { color: #18191C; }
+.l-wmeta { color: #9499A0; }
+/* web 播放器控制栏式开关（弹幕 / CC 各自独立） */
+.dm-cc-btn { height: 22px; border-radius: 6px; background-color: #2F3136; }
+.dm-cc-on { background-color: #00AEEC; }
+.l-dm-cc-btn { background-color: #F1F2F3; }
+.l-dm-cc-on { background-color: #00AEEC; }
+.dm-cc-text { font-size: 10px; }
+.l-dm-cc-text { color: #61666D; }

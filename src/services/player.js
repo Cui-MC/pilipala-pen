@@ -208,6 +208,22 @@ export async function setZoom(value) {
   return call('setZoom', [Math.round(value)]);
 }
 
+// 弹幕（native 层烧录）：文本时间线每行 "timeMs\tmode\tcolor\tfontSize\ttext"
+export async function setDanmaku(text) {
+  await getPlayerModule();
+  return call('setDanmaku', [String(text || '')]);
+}
+
+export async function setDanmakuOn(on) {
+  await getPlayerModule();
+  return call('setDanmakuOn', [on ? 1 : 0]);
+}
+
+export async function clearDanmaku() {
+  await getPlayerModule();
+  return call('clearDanmaku', []);
+}
+
 export const PLAYER_STATE = {
   IDLE: 'idle',
   PLAYING: 'playing',

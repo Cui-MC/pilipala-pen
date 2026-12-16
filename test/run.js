@@ -2153,6 +2153,45 @@ async function main() {
     assert.strictEqual((await fetchSubtitleBody({ getText: async () => ({ ok: true, body: 'not-json' }) }, 'https://x/y.json')).stage, 'parse');
     assert.strictEqual((await fetchSubtitleBody({ getText: async () => ({ ok: true, body: '' }) }, '')).ok, false);
   });
+
+  // ---------------- 弹幕 ----------------
+  await test('弹幕: protobuf 解析、归一化、时间线与分段拉取', async () => {
+    const { parseDanmakuSeg, normalizeDanmaku, buildDanmakuText, segmentCount, danmakuSegmentUrl, fetchDanmakuSegments } = await import('../src/services/bili/danmaku.js');
+    const enc = new TextEncoder();
+    function varint(n) { const out = []; let v = n; while (v > 0x7f) { out.push((v & 0x7f) | 0x80); v = Math.floor(v / 128); } out.push(v & 0x7f); return out; }
+    function fv(field, n) { return varint(field * 8).concat(varint(n)); }
+    function fb(field, bytes) { const b = bytes instanceof Uint8Array ? bytes : enc.encode(bytes); return varint(field * 8 + 2).concat(varint(b.length), Array.from(b)); }
+    function elem(o) { const b = [].concat(fv(2, o.p), fv(3, o.m), fv(4, 25), fv(5, o.c || 0xffffff), fb(7, o.t)); return fb(1, new Uint8Array(b)); }
+    const seg = new Uint8Array([].concat(elem({ p: 5000, m: 1, t: '你好' }), elem({ p: 1000, m: 5, t: '顶部' }), elem({ p: 2000, m: 7, t: '高级弹幕' })));
+    const items = parseDanmakuSeg(seg);
+    assert.strictEqual(items.length, 3);
+    assert.strictEqual(items[0].text, '你好');
+    assert.strictEqual(items[0].timeMs, 5000);
+    const norm = normalizeDanmaku(items.concat([{ timeMs: -1, mode: 1, text: 'x' }, { timeMs: 10, mode: 1, text: '' }, { timeMs: 20, mode: 2, text: 'a\tb\nc' }]));
+    assert.strictEqual(norm.length, 3);
+    assert.strictEqual(norm[0].timeMs, 20);
+    assert.strictEqual(norm[0].text, 'a b c');
+    assert.strictEqual(norm[1].text, '顶部');
+    assert.ok(norm.every(x => x.mode <= 6));
+    const text = buildDanmakuText(norm);
+    assert.strictEqual(text.split('\n').length, 3);
+    assert.strictEqual(text.split('\n')[0], '20\t2\t16777215\t25\ta b c');
+    assert.strictEqual(segmentCount(0), 1);
+    assert.strictEqual(segmentCount(360), 1);
+    assert.strictEqual(segmentCount(361), 2);
+    assert.ok(danmakuSegmentUrl(77, 99, 2).indexOf('oid=77') > 0 && danmakuSegmentUrl(77, 99, 2).indexOf('segment_index=2') > 0);
+    const empty = parseDanmakuSeg(new Uint8Array([0x2a, 0x02, 0x01, 0x02]));
+    assert.strictEqual(empty.length, 0);
+    const calls = [];
+    const fake = { getBinary: async (url) => { calls.push(url); return { ok: true, body: seg.slice().buffer }; } };
+    const r = await fetchDanmakuSegments(fake, 99, 77, 400);
+    assert.ok(r.ok && r.items.length === 4 && calls.length === 2);
+    assert.strictEqual(r.items[0].text, '顶部');
+    const fail = await fetchDanmakuSegments({ getBinary: async () => ({ ok: false }) }, 99, 77, 100);
+    assert.strictEqual(fail.ok, false);
+    const bad = await fetchDanmakuSegments(fake, 0, 0, 100);
+    assert.strictEqual(bad.ok, false);
+  });
 }
 
 main().then(

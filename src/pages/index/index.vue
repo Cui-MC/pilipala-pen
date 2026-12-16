@@ -48,7 +48,7 @@
 
     <!-- 浏览内容 -->
     <div v-if="mode === 'browse'" class="content" :class="wideScreen ? 'wide-content' : ''">
-      <div v-if="!(tab==='mine' && mineView==='qr')" class="browse-head" :class="(theme==='light' ? 'l-browse-head' : '') + (wideScreen ? ' wide-browse-head' : '')"><div class="head-title"><div class="head-mark" :class="theme==='light' ? 'l-head-mark' : ''"></div><text class="browse-title" :class="theme==='light' ? 'l-browse-title' : ''">{{ browseTitle }}</text></div><div class="mode-pill" :class="theme==='light' ? 'l-mode-pill' : ''"><text class="mode-pill-text" :class="theme==='light' ? 'l-mode-pill-text' : ''">{{ netMode==='offline'?'离线':netMode==='guest'?'访客':'账号' }}</text></div></div>
+      <div v-if="!(tab==='mine' && mineView==='qr')" class="browse-head" :class="(theme==='light' ? 'l-browse-head' : '') + (wideScreen ? ' wide-browse-head' : '')"><div class="head-title"><div class="head-mark" :class="theme==='light' ? 'l-head-mark' : ''"></div><text class="browse-title" :class="theme==='light' ? 'l-browse-title' : ''">{{ browseTitle }}</text></div><div class="head-search" @click="onHeadSearch" :class="theme==='light' ? 'l-head-search' : ''"><text class="head-search-text" :class="theme==='light' ? 'l-head-search-text' : ''">搜索视频、UP 主</text></div><div class="mode-pill" :class="theme==='light' ? 'l-mode-pill' : ''"><text class="mode-pill-text" :class="theme==='light' ? 'l-mode-pill-text' : ''">{{ netMode==='offline'?'离线':netMode==='guest'?'访客':'账号' }}</text></div></div>
       <!-- 推荐 / 热门：视频行 + 底部（刷新 | 加载更多） -->
       <!-- UP 主页：资料卡 + 投稿列表（从卡片 UP 名或播放页进入） -->
       <scroller v-if="space.open" class="list" :class="wideScreen ? 'wide-list' : ''">
@@ -92,16 +92,12 @@
       </scroller>
 
       <scroller v-else-if="tab === 'rcmd' || tab === 'hot'" class="list" :class="wideScreen ? 'wide-list' : ''">
-        <div v-for="it in currentItems" :key="it.bvid" class="vrow" @click="onPlayItem(it)" :class="(theme==='light' ? 'l-vrow' : '') + (wideScreen ? ' wide-vrow' : '')">
-          <image class="thumb" :src="netMode === 'offline' ? '' : it.cover" :width="100" :height="56"></image>
-          <div class="vinfo">
-            <text class="vtitle" :class="theme==='light' ? 'l-vtitle' : ''">{{ it.title }}</text>
-            <div class="vmeta-row">
-              <div class="vup-hit" @click.stop="openSpace(it.mid)"><text class="vup" :class="theme==='light' ? 'l-vup' : ''">{{ it.up }}</text></div>
-              <text class="vmeta vmeta-inline" :class="theme==='light' ? 'l-vmeta' : ''">{{ vrest(it) }}</text>
-            </div>
+        <div v-for="(wrow, wi) in wrows" :key="'wr' + wi" class="wrow">
+          <div v-for="it in wrow" :key="it.bvid" class="wcard" @click="onPlayItem(it)" :class="theme==='light' ? 'l-wcard' : ''">
+            <image class="wcover" :class="wideScreen ? 'wide-wcover' : ''" :src="netMode === 'offline' ? '' : it.cover" :width="wideScreen ? 180 : 148" :height="wideScreen ? 101 : 83"></image>
+            <text class="wtitle" :class="theme==='light' ? 'l-wtitle' : ''">{{ it.title }}</text>
+            <text class="wmeta" :class="theme==='light' ? 'l-wmeta' : ''">{{ it.up }} · {{ vrest(it) }}</text>
           </div>
-          <div class="queue-action" @click="onQueue(it)"><text class="queue-text" :class="theme==='light' ? 'l-queue-text' : ''">{{ isQueued(it) ? '已加入' : '稍后看' }}</text></div>
         </div>
         <div v-if="currentItems.length" class="more-row" :class="wideScreen ? 'wide-more-row' : ''">
           <div class="more-half" @click="onRefreshTab" :class="(theme==='light' ? 'l-more-half' : '') + (wideScreen ? ' wide-more-half' : '')">
@@ -428,6 +424,7 @@
         <template v-else>
           <text v-if="play.note" class="mine-notice" :class="theme==='light' ? 'l-mine-notice' : ''">{{ play.note }}</text>
           <div class="mine-row" @click="onToggleCc" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">CC 字幕</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ cc.enabled ? (cc.state === 'ready' ? '开 · ' + cc.lang : (cc.state === 'loading' ? '加载中…' : '开')) : '关' }}</text></div>
+          <div class="mine-row" @click="onToggleDanmaku" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">弹幕</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ dm.enabled ? (dm.state === 'ready' ? '开 · ' + dm.count + ' 条' : (dm.state === 'loading' ? '加载中…' : '开')) : '关' }}</text></div>
           <div class="mine-row" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">音量 {{ library.volume }}%</text>
             <div class="tool-button" @click="onVolume(-10)"><text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">－</text></div>
             <div class="tool-button" @click="onVolume(10)"><text class="more-text" :class="theme==='light' ? 'l-more-text' : ''">＋</text></div>
@@ -501,6 +498,7 @@
         <text class="info-title playback-title" :class="theme==='light' ? 'l-info-title' : ''">{{ infoTitle }}</text>
         <text v-if="cc.enabled && cc.text" class="cc-bar" :class="(theme==='light' ? 'l-cc-bar' : '') + (wideScreen ? ' wide-cc-bar' : '')">{{ cc.text }}</text>
         <text v-else-if="cc.enabled && cc.state !== 'ready' && cc.note" class="cc-note" :class="(theme==='light' ? 'l-cc-note' : '') + (wideScreen ? ' wide-cc-note' : '')">{{ cc.note }}</text>
+        <text v-if="dm.enabled && dm.state !== 'ready' && dm.note" class="cc-note" :class="(theme==='light' ? 'l-cc-note' : '') + (wideScreen ? ' wide-cc-note' : '')">{{ dm.note }}</text>
         <div class="info-up-hit" @click="openSpace(infoMid)"><text class="info-up" :class="(theme==='light' ? 'l-info-up' : '') + (infoMid ? ' info-up-link' : '')">{{ infoUp }}</text></div>
         <!-- 简介摘要：折叠两行，点击展开全文 -->
         <text
@@ -516,6 +514,10 @@
           <div class="social-btn" @click="onFavoriteVideo" :class="theme==='light' ? 'l-social-btn' : ''"><image class="social-icon" :width="14" :height="14" resize="contain" :style="{width:'14px',height:'14px'}" :src="theme==='light' ? icons.collectInk : icons.collect"></image><text class="social-btn-text" :class="theme==='light' ? 'l-social-btn-text' : ''">收藏</text></div>
         </div>
         <text v-if="socialNote" class="info-social-note" :class="theme==='light' ? 'l-info-social-note' : ''">{{ socialNote }}</text>
+        <div class="dm-cc-row">
+          <div class="dm-cc-btn" :class="dm.enabled ? (theme==='light' ? 'dm-cc-on l-dm-cc-on' : 'dm-cc-on') : (theme==='light' ? 'l-dm-cc-btn' : '')" @click="onToggleDanmaku"><text class="dm-cc-text" :class="dm.enabled ? (theme==='light' ? 'dm-cc-text-on l-dm-cc-text-on' : 'dm-cc-text-on') : (theme==='light' ? 'l-dm-cc-text' : '')">弹幕 {{ dm.enabled ? '开' : '关' }}</text></div>
+          <div class="dm-cc-btn" :class="cc.enabled ? (theme==='light' ? 'dm-cc-on l-dm-cc-on' : 'dm-cc-on') : (theme==='light' ? 'l-dm-cc-btn' : '')" @click="onToggleCc"><text class="dm-cc-text" :class="cc.enabled ? (theme==='light' ? 'dm-cc-text-on l-dm-cc-text-on' : 'dm-cc-text-on') : (theme==='light' ? 'l-dm-cc-text' : '')">CC {{ cc.enabled ? '开' : '关' }}</text></div>
+        </div>
         <!-- 评论区入口（直播无评论区，显示播放态） -->
         <div v-if="!play.session.live" class="info-ctrl" @click="openComments" :class="(theme==='light' ? 'l-info-ctrl' : '') + (wideScreen ? ' wide-info-ctrl' : '')">
           <text class="info-ctrl-text" :class="theme==='light' ? 'l-info-ctrl-text' : ''">评论区{{ replyCount ? ' · ' + replyCount : '' }}</text>
@@ -645,6 +647,7 @@ import { favoriteFolders, favoriteVideos, relatedVideos, recentSearches, remembe
 import { tripleVideo, likeVideo, coinVideo, fetchLikeState } from '../../services/bili/social.js';
 import { fetchVideoTags, fetchVideoOnline } from '../../services/bili/video.js';
 import { fetchVideoSubtitles, fetchSubtitleBody, pickSubtitle, subtitleAt } from '../../services/bili/subtitle.js';
+import { fetchDanmakuSegments, buildDanmakuText } from '../../services/bili/danmaku.js';
 import { APP_VERSION, fetchLatestRelease, isNewer, mirrorNames, getPreferredMirror, setPreferredMirror, pickUpdateAsset, mirrorAssetUrl, downloadUpdate, installUpdate } from '../../services/update.js';
 import { getMigrateState, migrateHint, importLegacy } from '../../services/migrate.js';
 import { fetchDynamicFeed } from '../../services/bili/dynamic.js';
@@ -820,6 +823,7 @@ export default {
       play: idlePlay(),
       // CC 字幕：开关 + 字幕体（UI 带显示，不压视频帧）
       cc: { enabled: true, state: 'idle', note: '', lang: '', body: [], text: '', items: [] },
+      dm: { enabled: true, state: 'idle', note: '', count: 0 },
       // 直播设置（转码服务器地址 / 起播缓冲 / 画质）+ 重定向解析缓存（服务端外网端口会变）
       live: normalizeLive(null),
       liveActiveAddr: '', // 本次会话实际使用的服务器地址（缓存探测或重解析的结果）
@@ -887,6 +891,12 @@ export default {
     },
     currentItems() {
       return this.tab === 'hot' ? this.hotItems : this.rcmdItems;
+    },
+    wrows() {
+      const out = [];
+      const items = this.currentItems || [];
+      for (let i = 0; i < items.length; i += 4) out.push(items.slice(i, i + 4));
+      return out;
     },
     // 搜索活跃类型的条目视图（三分栏：视频/图文/直播各自缓存，切换零请求）
     searchItems() {
@@ -1157,6 +1167,7 @@ export default {
       const socialCheck=await getJson(KEYS.autotest,null);if(socialCheck&&socialCheck.socialOnly){await this.runSocialCheck();return;}
       const downloadCheck=await getJson(KEYS.autotest,null);if(downloadCheck&&downloadCheck.downloadsOnly){this.tab='mine';await this.openDownloads();const m=await player.getPlayerModule();logWarn('[bili] DOWNLOADS_PAGE_'+(m&&m.cacheInspect&&m.cacheDelete&&m.cacheStorage?'PASS':'FAIL')+' tasks='+this.downloadTasks.length+' cached='+this.offlineItems.length);return;}
       const spaceCheck=await getJson(KEYS.autotest,null);if(spaceCheck&&spaceCheck.spaceOnly){await this.openSpace(Number(spaceCheck.mid)||2);logWarn('[bili] SPACE_PAGE_'+(this.space.state==='ready'?'PASS':'FAIL')+' state='+this.space.state+' note='+this.space.note+' user='+(this.space.user?this.space.user.name:'')+' videos='+this.space.videos.length);return;}
+      const playCheck=await getJson(KEYS.autotest,null);if(playCheck&&playCheck.playOnly){await this.onPlayItem({bvid:playCheck.bvid,title:'AUTOTEST '+playCheck.bvid,up:'',cover:'',durationSec:0});return;}
       if(this.netMode==='offline'){this.tab='mine';await this.refreshCloud();const test=await getJson(KEYS.autotest,null);if(test&&test.offlineOnly)await this.runOfflineCheck();return;}
       if (sess.buvid3) {
         this.buvidShort = '触点 ' + sess.buvid3.slice(0, 8) + '…' + sess.buvid3.slice(-4);
@@ -1990,6 +2001,7 @@ export default {
       this.startPoll(myGen);
       this.cc = { enabled: this.cc ? this.cc.enabled !== false : true, state: 'idle', note: '', lang: '', body: [], text: '', items: [] };
       if (this.netMode !== 'offline' && !r.session.live && r.session.cid > 0) this.loadSubtitles(r.session, myGen);
+      if (this.netMode !== 'offline' && !r.session.live && r.session.aid > 0 && r.session.cid > 0) this.loadDanmaku(r.session, myGen);
       logWarn('[bili] play start ' + r.session.bvid + ' qn=' + r.session.qn + ' dur=' + r.session.durationMs + 'ms');
     },
     async loadSubtitles(session, myGen) {
@@ -2024,11 +2036,46 @@ export default {
       const t = subtitleAt(this.cc.body, this.play.positionMs);
       if (t !== this.cc.text) this.cc.text = t;
     },
+    onHeadSearch() {
+      if (this.tab === 'search') { this.onOpenInput(); return; }
+      this.selectTab('search');
+    },
     onToggleCc() {
       this.cc.enabled = !this.cc.enabled;
       if (this.cc.enabled && this.cc.state === 'none' && this.play.session && !this.play.session.live && this.netMode !== 'offline') {
         this.loadSubtitles(this.play.session, this.gen);
       }
+    },
+    async loadDanmaku(session, myGen) {
+      this.dm = { enabled: this.dm ? this.dm.enabled !== false : true, state: 'loading', note: '弹幕加载中…', count: 0 };
+      try {
+        const r = await fetchDanmakuSegments(this.client, session.aid, session.cid, Math.round((session.durationMs || 0) / 1000));
+        if (this.gen !== myGen) return;
+        if (!r.ok) {
+          this.dm.state = 'none';
+          this.dm.note = r.error === 'BAD_ARGS' ? '弹幕不可用' : '弹幕加载失败';
+          await player.setDanmaku('');
+          return;
+        }
+        if (!r.items.length) {
+          this.dm.state = 'none';
+          this.dm.note = '该视频没有弹幕';
+          await player.setDanmaku('');
+          return;
+        }
+        const res = await player.setDanmaku(buildDanmakuText(r.items));
+        this.dm.count = r.items.length;
+        this.dm.state = 'ready';
+        this.dm.note = '';
+        logWarn('[bili] dm loaded ' + r.items.length + ' lines failed=' + (r.failed || 0) + ' native=' + (res && res.ok));
+        await player.setDanmakuOn(this.dm.enabled !== false);
+      } catch (e) {
+        if (this.gen === myGen) { this.dm.state = 'none'; this.dm.note = '弹幕加载失败'; }
+      }
+    },
+    async onToggleDanmaku() {
+      this.dm.enabled = !this.dm.enabled;
+      await player.setDanmakuOn(this.dm.enabled);
     },
     async onAccountStats() {
       if (!this.profile) return;

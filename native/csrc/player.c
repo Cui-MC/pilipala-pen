@@ -84,6 +84,7 @@
 #define _GNU_SOURCE 1 /* F_GETPIPE_SZ 等 GNU 扩展（zig cc/glibc 默认不定义） */
 
 #include "media_controls.h"
+#include "danmaku.h"
 #include <jquick_config.h>
 #include <jsmodules/JSCModuleExtension.h>
 #include <quickjs/quickjs.h>
@@ -371,6 +372,8 @@ struct session {
     char referer[520];    /* 空 = 不给 ffmpeg 传 -headers */
     unsigned char *frame;
     unsigned char *zoom_frame;
+    unsigned char *dm_frame;
+    unsigned char *dm_rot_frame;
     int volume_percent;
     int zoom_percent;
     int frame_valid;
@@ -552,11 +555,52 @@ static void ensure_pipe_max_raised(void) {
     }
 }
 
+static void dm_screen_size(int *sw, int *sh) {
+    static int w = 0, h = 0;
+    if (!w) {
+        char cfg[2048] = { 0 };
+        read_text_file("/etc/miniapp/resources/cfg.json", cfg, sizeof(cfg));
+#ifdef PENBILI_DRM_BACKEND
+        w = backend_config(cfg, "\"width\"", 960);
+        h = backend_config(cfg, "\"height\"", 266);
+#else
+        w = pb_drm_config(cfg, "\"width\"", 800);
+        h = pb_drm_config(cfg, "\"height\"", 254);
+#endif
+        if (w <= 0 || h <= 0 || w > 4096 || h > 4096) { w = 800; h = 254; }
+    }
+    *sw = w; *sh = h;
+}
+
 static int blit_session_frame(struct session *s, const unsigned char *frame) {
     int zoom = __atomic_load_n(&s->zoom_percent, __ATOMIC_RELAXED);
     if (zoom != 100 && s->zoom_frame) {
         zoom_rgba((const uint32_t *)frame, (uint32_t *)s->zoom_frame, s->rect_w, s->rect_h, zoom);
         frame = s->zoom_frame;
+    }
+    if (dm_enabled() && dm_count() > 0) {
+        int rw = s->rect_w, rh = s->rect_h;
+        size_t bytes = (size_t)rw * (size_t)rh * 4u;
+        if (!s->dm_frame) s->dm_frame = (unsigned char *)malloc(bytes);
+        if (!s->dm_rot_frame) s->dm_rot_frame = (unsigned char *)malloc(bytes);
+        if (s->dm_frame && s->dm_rot_frame) {
+            /* 物理帧（竖屏，rw×rh）与逻辑帧（横屏，lw=rh × lh=rw）互为 90° 旋转；
+             * 弹幕在逻辑坐标系（sw×sh，原点 ox,oy）绘制，再旋转回物理帧。 */
+            int lw = rh, lh = rw, by, bx;
+            const uint32_t *src = (const uint32_t *)frame;
+            uint32_t *rot = (uint32_t *)s->dm_rot_frame;
+            uint32_t *dst = (uint32_t *)s->dm_frame;
+            /* 转置（非镜像）：物理帧竖屏(rw×rh) → 逻辑帧横屏(rh×rw)，弹幕在视频矩形内绘制 */
+            /* 逻辑帧 (u 左→右, v 上→下) ↔ 物理帧 (bx=v, by=rh-1-u) */
+            for (by = 0; by < rh; by++)
+                for (bx = 0; bx < rw; bx++)
+                    rot[(size_t)bx * (size_t)lw + (size_t)(rh - 1 - by)] = src[(size_t)by * (size_t)rw + (size_t)bx];
+            dm_overlay_view((unsigned char *)rot, lw, lh, 0, 0, lw, lh, s->position_ms);
+            for (by = 0; by < rh; by++)
+                for (bx = 0; bx < rw; bx++)
+                    dst[(size_t)by * (size_t)rw + (size_t)bx] = rot[(size_t)bx * (size_t)lw + (size_t)(rh - 1 - by)];
+            frame = s->dm_frame;
+        }
     }
     return fb_blit(frame, s->rect_x, s->rect_y, s->rect_w, s->rect_h);
 }
@@ -1994,6 +2038,7 @@ static int valid_referer(const char *s) {
 /* open(input, startMs, durationMs, fps, audio, transpose, x, y, w, h, audioDevice[, userAgent, referer]) */
 static JSValue js_open(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     const char *input = NULL;
+    dm_clear();
     int startMs = 0;
     int durationMs = 0;
     int fps = 30;
@@ -2146,6 +2191,8 @@ static JSValue js_open(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
     s->has_session = 1;
     if (s->zoom_frame) { free(s->zoom_frame); s->zoom_frame = NULL; }
     s->zoom_frame = (unsigned char *)malloc((size_t)w * (size_t)h * 4u);
+    if (s->dm_frame) { free(s->dm_frame); s->dm_frame = NULL; }
+    if (s->dm_rot_frame) { free(s->dm_rot_frame); s->dm_rot_frame = NULL; }
     if (!s->frame) {
         s->frame = (unsigned char *)malloc((size_t)w * (size_t)h * 4u);
         if (!s->frame) {
@@ -2380,6 +2427,7 @@ static JSValue js_stop(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
     pthread_mutex_lock(&s->mu);
     if (s->has_session) stop_children(s);
     session_reset(s);
+    dm_clear();
     mk_bool(ctx, "ok", 1, res);
     mk_str(ctx, "state", state_name(s->state), res);
     pthread_mutex_unlock(&s->mu);
@@ -2417,6 +2465,8 @@ static JSValue js_release(JSContext *ctx, JSValueConst this_val, int argc, JSVal
         s->frame = NULL;
     }
     if (s->zoom_frame) { free(s->zoom_frame); s->zoom_frame = NULL; }
+    if (s->dm_frame) { free(s->dm_frame); s->dm_frame = NULL; }
+    if (s->dm_rot_frame) { free(s->dm_rot_frame); s->dm_rot_frame = NULL; }
     mk_bool(ctx, "ok", 1, res);
     mk_str(ctx, "state", state_name(s->state), res);
     pthread_mutex_unlock(&s->mu);
@@ -2677,6 +2727,38 @@ static JSValue js_installAmr(JSContext *ctx, JSValueConst t, int n, JSValueConst
     return r;
 }
 
+static JSValue js_setDanmaku(JSContext *ctx, JSValueConst t, int n, JSValueConst *a) {
+    JSValue r = JS_NewObject(ctx);
+    const char *text = NULL;
+    size_t len = 0;
+    (void)t;
+    if (n >= 1) text = JS_ToCStringLen(ctx, &len, a[0]);
+    dm_set(text, (int)len);
+    if (text) JS_FreeCString(ctx, text);
+    mk_bool(ctx, "ok", 1, r);
+    mk_int(ctx, "count", (long)dm_count(), r);
+    return r;
+}
+
+static JSValue js_setDanmakuOn(JSContext *ctx, JSValueConst t, int n, JSValueConst *a) {
+    JSValue r = JS_NewObject(ctx);
+    int on = 1;
+    (void)t;
+    if (n >= 1) on = JS_ToBool(ctx, a[0]) ? 1 : 0;
+    dm_set_enabled(on);
+    mk_bool(ctx, "ok", 1, r);
+    mk_bool(ctx, "on", on, r);
+    return r;
+}
+
+static JSValue js_clearDanmaku(JSContext *ctx, JSValueConst t, int n, JSValueConst *a) {
+    JSValue r = JS_NewObject(ctx);
+    (void)t; (void)n; (void)a;
+    dm_clear();
+    mk_bool(ctx, "ok", 1, r);
+    return r;
+}
+
 /* ---------------- 模块注册 ---------------- */
 
 static int player_module_init(JSContext *ctx, JSModuleDef *m) {
@@ -2710,6 +2792,12 @@ static int player_module_init(JSContext *ctx, JSModuleDef *m) {
     JS_SetModuleExport(ctx, m, "readLegacyPreferences", JS_NewCFunction(ctx, js_readLegacyPreferences, "readLegacyPreferences", 0));
     JS_SetPropertyStr(ctx, def, "installAmr", JS_NewCFunction(ctx, js_installAmr, "installAmr", 1));
     JS_SetModuleExport(ctx, m, "installAmr", JS_NewCFunction(ctx, js_installAmr, "installAmr", 1));
+    JS_SetPropertyStr(ctx, def, "setDanmaku", JS_NewCFunction(ctx, js_setDanmaku, "setDanmaku", 1));
+    JS_SetModuleExport(ctx, m, "setDanmaku", JS_NewCFunction(ctx, js_setDanmaku, "setDanmaku", 1));
+    JS_SetPropertyStr(ctx, def, "setDanmakuOn", JS_NewCFunction(ctx, js_setDanmakuOn, "setDanmakuOn", 1));
+    JS_SetModuleExport(ctx, m, "setDanmakuOn", JS_NewCFunction(ctx, js_setDanmakuOn, "setDanmakuOn", 1));
+    JS_SetPropertyStr(ctx, def, "clearDanmaku", JS_NewCFunction(ctx, js_clearDanmaku, "clearDanmaku", 0));
+    JS_SetModuleExport(ctx, m, "clearDanmaku", JS_NewCFunction(ctx, js_clearDanmaku, "clearDanmaku", 0));
     JS_SetModuleExport(ctx, m, "default", def);
     JS_SetModuleExport(ctx, m, "open", JS_NewCFunction(ctx, js_open, "open", 13));
     JS_SetModuleExport(ctx, m, "pause", JS_NewCFunction(ctx, js_pause, "pause", 0));
@@ -2739,6 +2827,9 @@ static JSModuleDef *player_module_load(JSContext *ctx, const char *moduleName) {
         JS_AddModuleExport(ctx, m, "cacheCancel");
         JS_AddModuleExport(ctx, m, "readLegacyPreferences");
         JS_AddModuleExport(ctx, m, "installAmr");
+        JS_AddModuleExport(ctx, m, "setDanmaku");
+        JS_AddModuleExport(ctx, m, "setDanmakuOn");
+        JS_AddModuleExport(ctx, m, "clearDanmaku");
         JS_AddModuleExport(ctx, m, "default");
         JS_AddModuleExport(ctx, m, "open");
         JS_AddModuleExport(ctx, m, "pause");
