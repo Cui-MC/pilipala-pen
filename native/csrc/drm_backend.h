@@ -1,5 +1,6 @@
 /* RK3562 DRM backend: maps existing scanout only, never takes master or changes modes. */
 #include <stdint.h>
+#include "x7_panel.h"
 #include <sys/ioctl.h>
 typedef struct { uint32_t fb_id,width,height,pitch,bpp,depth,handle; } PenDrmFB;
 extern PenDrmFB *drmModeGetFB(int fd, uint32_t id);
@@ -60,12 +61,17 @@ static int fb_blit(const unsigned char *frame,int x,int y,int w,int h) {
     x+=113;
     y+=80;
     if(!frame||!pen_nmaps||w<=0||h<=0||x<107||x+w>373||y<0||y+h>960)return -1;
-    for(int i=0;i<pen_nmaps;i++)for(int row=0;row<h;row++) {
-        uint32_t *dst=(uint32_t*)(pen_maps[i].p+(size_t)(y+row)*pen_maps[i].pitch+x*4);
-        const uint32_t *src=(const uint32_t*)(frame+(size_t)row*w*4);
-        /* FFmpeg rgb32 (BGRA) converts opaque video with alpha=255, verified
-           byte-for-byte. Bulk copy avoids slow uncached per-pixel DRM stores. */
-        memcpy(dst,src,(size_t)w*4);
+    /* The system panel can appear without an app lifecycle transition.
+       Check each buffer separately while the compositor switches frames. */
+    for (int i = 0; i < pen_nmaps; i++) {
+        const struct pen_mapping *map = &pen_maps[i];
+        if (pen_panel_visible(map->p, map->pitch, y, h)) continue;
+        for (int row = 0; row < h; row++) {
+            unsigned char *dst = map->p + (size_t)(y + row) * map->pitch + x * 4;
+            const unsigned char *src = frame + (size_t)row * w * 4;
+            /* FFmpeg BGRA is opaque. Bulk copy avoids slow uncached stores. */
+            memcpy(dst, src, (size_t)w * 4);
+        }
     }
     return 0;
 }
