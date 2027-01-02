@@ -120,15 +120,20 @@ function rawSet(key, value) {
 }
 
 // 迁移必须确认写到持久存储，不能把内存回退算作成功。
-export function importJsonIfMissing(key, value) {
+// isBlank(已有值)：已有内容只是占位默认值时返回 true，视同缺失。
+export function importJsonIfMissing(key, value, isBlank) {
   const run = async () => {
     const pair = getSetPair(key);
     if (!pair) throw new Error('持久存储不可用');
     const before = await withTimeout(pair.get(), 5000);
     if (!before || before.__timeout) throw new Error('读取新应用数据失败');
-    if (normalizeStoredValue(before)) return false;
-    // X7 的 getStorage 用 error: 3 表示键不存在。
-    if ((before.error && before.error !== 3) || before.code) throw new Error('读取新应用数据失败');
+    const existing = normalizeStoredValue(before);
+    if (existing) {
+      if (!(isBlank && isBlank(parseStored(key, existing, null)))) return false;
+    } else if ((before.error && before.error !== 3) || before.code) {
+      // X7 的 getStorage 用 error: 3 表示键不存在。
+      throw new Error('读取新应用数据失败');
+    }
     const encoded = JSON.stringify(value);
     const written = await withTimeout(pair.set(encoded), 3000);
     if (written && (written.__timeout || written.error || written.code)) throw new Error('迁移写入失败');

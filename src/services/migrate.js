@@ -1,4 +1,4 @@
-import { getJson, importJsonIfMissing } from './storage.js';
+import { getJson, importJsonIfMissing, normalizeLiveAddr } from './storage.js';
 import { getPlayerModule } from './player.js';
 
 export const MIGRATE_KEY = 'bili_migrate';
@@ -10,6 +10,9 @@ const MIGRATED_KEYS = [
   'bili_watchlater', 'bili_library', 'bili_offline_v1',
   'bvp_settings', 'bvp_live', 'bili_theme'
 ];
+
+// 启动时可能已写入全默认的直播设置：地址为空的 bvp_live 视同缺失。
+const noLiveAddr = (live) => !normalizeLiveAddr(live && live.addr);
 
 export async function getMigrateState() {
   const v = await getJson(MIGRATE_KEY, null);
@@ -40,7 +43,8 @@ export async function importLegacy(readPreferences = readLegacyPreferences) {
       let value;
       try { value = JSON.parse(src[key]); } catch (e) { continue; }
       if (value === null) continue;
-      if (await importJsonIfMissing(key, value)) moved.push(key);
+      const isBlank = key === 'bvp_live' && !noLiveAddr(value) ? noLiveAddr : undefined;
+      if (await importJsonIfMissing(key, value, isBlank)) moved.push(key);
       else kept.push(key);
     }
     if (!moved.length && !kept.length) return { ok: false, message: '没有可迁移的旧版数据' };

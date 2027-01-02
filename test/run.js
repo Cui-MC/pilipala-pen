@@ -2317,6 +2317,17 @@ async function main() {
     await h.recordLocalHistory({ bvid: bv(3), title: '新', at: 5 });
     assert.deepStrictEqual(localIds(), [bv(3), bv(1)]);
   });
+  await test('migrate: 地址为空的直播设置视同缺失，已有地址的保留', async () => {
+    const { importLegacy } = await import('../src/services/migrate.js');
+    const read = async () => ({ ok: true, data: { bvp_live: JSON.stringify({ version: 2, addr: 'http://old' }) } });
+    let fs = fakeStore({ bvp_live: store.normalizeLive(null) });
+    const r = await importLegacy(read);
+    assert.deepStrictEqual(r.moved, ['bvp_live']);
+    assert.strictEqual(fs.json('bvp_live').addr, 'http://old');
+    fs = fakeStore({ bvp_live: { version: 2, addr: 'http://new' } });
+    assert.deepStrictEqual((await importLegacy(read)).kept, ['bvp_live']);
+    assert.strictEqual(fs.json('bvp_live').addr, 'http://new');
+  });
 }
 
 main().then(
