@@ -2508,6 +2508,37 @@ static JSValue js_redraw(JSContext *ctx, JSValueConst this_val, int argc, JSValu
     return res;
 }
 
+/* 首帧前铺黑：进入详情页时 Falcon 不会重绘视频区，旧列表会一直残留到首帧。
+ * 黑帧进入 pen_cache，由刷新线程保持，直到首帧替换它或 release() 释放。 */
+static JSValue js_blank(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    struct session *s = &g_s;
+    JSValue res = JS_NewObject(ctx);
+    int ok = 0;
+    (void)this_val;
+    (void)argc;
+    (void)argv;
+#ifdef PENBILI_DRM_BACKEND
+    pthread_mutex_lock(&s->mu);
+    if (!s->has_session && fb_open() == 0) {
+        /* 整个视频列：逻辑 x 254..706、y 0..266（含上下各 6px 留边） */
+        const int w = 266, h = 452;
+        size_t n = (size_t)w * (size_t)h;
+        uint32_t *black = (uint32_t *)malloc(n * 4u);
+        if (black) {
+            for (size_t i = 0; i < n; i++) black[i] = 0xff000000u;
+            pen_suspend(0);
+            ok = fb_blit((const unsigned char *)black, -6, 174, w, h) == 0;
+            free(black);
+        }
+    }
+    pthread_mutex_unlock(&s->mu);
+#else
+    (void)s;
+#endif
+    mk_bool(ctx, "ok", ok, res);
+    return res;
+}
+
 static JSValue js_release(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     struct session *s = &g_s;
     JSValue res = JS_NewObject(ctx);
@@ -3026,6 +3057,7 @@ static int player_module_init(JSContext *ctx, JSModuleDef *m) {
     JS_SetPropertyStr(ctx, def, "status", JS_NewCFunction(ctx, js_status, "status", 0));
     JS_SetPropertyStr(ctx, def, "stop", JS_NewCFunction(ctx, js_stop, "stop", 0));
     JS_SetPropertyStr(ctx, def, "redraw", JS_NewCFunction(ctx, js_redraw, "redraw", 0));
+    JS_SetPropertyStr(ctx, def, "blank", JS_NewCFunction(ctx, js_blank, "blank", 0));
     JS_SetPropertyStr(ctx, def, "release", JS_NewCFunction(ctx, js_release, "release", 0));
     JS_SetPropertyStr(ctx, def, "setVolume", JS_NewCFunction(ctx, js_setVolume, "setVolume", 1));
     JS_SetPropertyStr(ctx, def, "setZoom", JS_NewCFunction(ctx, js_setZoom, "setZoom", 1));
@@ -3072,6 +3104,7 @@ static int player_module_init(JSContext *ctx, JSModuleDef *m) {
     JS_SetModuleExport(ctx, m, "resumeRender", JS_NewCFunction(ctx, js_resumeRender, "resumeRender", 0));
     JS_SetModuleExport(ctx, m, "stop", JS_NewCFunction(ctx, js_stop, "stop", 0));
     JS_SetModuleExport(ctx, m, "redraw", JS_NewCFunction(ctx, js_redraw, "redraw", 0));
+    JS_SetModuleExport(ctx, m, "blank", JS_NewCFunction(ctx, js_blank, "blank", 0));
     JS_SetModuleExport(ctx, m, "release", JS_NewCFunction(ctx, js_release, "release", 0));
     JS_SetModuleExport(ctx, m, "setVolume", JS_NewCFunction(ctx, js_setVolume, "setVolume", 1));
     JS_SetModuleExport(ctx, m, "setZoom", JS_NewCFunction(ctx, js_setZoom, "setZoom", 1));
@@ -3109,6 +3142,7 @@ static JSModuleDef *player_module_load(JSContext *ctx, const char *moduleName) {
         JS_AddModuleExport(ctx, m, "resumeRender");
         JS_AddModuleExport(ctx, m, "stop");
         JS_AddModuleExport(ctx, m, "redraw");
+        JS_AddModuleExport(ctx, m, "blank");
         JS_AddModuleExport(ctx, m, "release");
         JS_AddModuleExport(ctx, m, "setVolume");
         JS_AddModuleExport(ctx, m, "setZoom");

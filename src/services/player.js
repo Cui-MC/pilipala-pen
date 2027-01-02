@@ -186,6 +186,12 @@ export async function resumeRender() {
   return call('resumeRender', []);
 }
 
+// 首帧前把视频区铺黑，防止残留上一页；首帧或 release() 后自动失效
+export async function blank() {
+  await getPlayerModule();
+  return call('blank', []);
+}
+
 export async function redraw() {
   await getPlayerModule();
   return call('redraw', []);

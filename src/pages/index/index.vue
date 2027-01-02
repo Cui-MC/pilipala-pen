@@ -2031,6 +2031,7 @@ export default {
       const ctx = this.makeCtx(myGen);
       await closeSession(ctx); // 幂等：防止 PLAYER_ALREADY_RUNNING
       if (this.gen !== myGen) return;
+      await player.blank(); // 首帧前不残留旧列表
       await player.setVolume(this.library.volume);
       await player.setZoom(this.library.zoom);
       if (this.gen !== myGen) return;
@@ -2041,7 +2042,8 @@ export default {
         return;
       }
       if (!r.ok) {
-        if (r.stage === 'cancel') return;
+        await player.release(); // 释放铺黑
+        if (this.gen !== myGen || r.stage === 'cancel') return;
         this.play.state = 'error';
         this.play.note = describePlayError(r);
         logWarn('[bili] open fail stage=' + r.stage + ': ' + r.message);
