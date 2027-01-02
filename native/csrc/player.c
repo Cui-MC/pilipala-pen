@@ -381,7 +381,7 @@ struct session {
     pthread_t ath;
     int vth_started;
     int ath_started;
-    volatile int stop_flag;
+    _Atomic int stop_flag;
     struct timespec started_at;
     int retried_no_audio;
 
@@ -498,28 +498,53 @@ static int read_full(int fd, unsigned char *buf, size_t n) {
     return 0;
 }
 
-static int wait_child(pid_t pid, int timeout_ms) {
-    int waited = 0;
-    int status = 0;
-    if (pid <= 0) return 0;
-    for (;;) {
-        pid_t r = waitpid(pid, &status, WNOHANG);
-        if (r == pid) return status;
-        if (r < 0) return -1;
-        if (waited >= timeout_ms) break;
-        usleep(50000);
-        waited += 50;
+/* The video worker may replace a child during resync. Never hold this
+ * lock across pthread_join, and never take the JS session mutex in a worker. */
+static pthread_mutex_t child_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static int child_pending(pid_t pid) {
+    pid_t r;
+    do { r = waitpid(pid, NULL, WNOHANG); } while (r < 0 && errno == EINTR);
+    return r == 0; /* Includes stopped children. ECHILD means already reaped. */
+}
+
+/* Producers may block writing to full pipes once readers stop, and aplay
+ * may wait for input. Give all session children ONE shared grace period. */
+static void stop_group(pid_t **slots, int count) {
+    for (int i = 0; i < count; ++i) {
+        pid_t pid = *slots[i];
+        if (pid <= 0 || !child_pending(pid)) {
+            *slots[i] = 0;
+            continue;
+        }
+        kill(pid, SIGTERM);
+        kill(pid, SIGCONT);
     }
-    kill(pid, SIGKILL);
-    waitpid(pid, &status, 0);
-    return status;
+    double deadline = now_seconds() + 0.060;
+    for (;;) {
+        int pending = 0;
+        for (int i = 0; i < count; ++i) {
+            if (*slots[i] <= 0) continue;
+            if (child_pending(*slots[i])) ++pending;
+            else *slots[i] = 0;
+        }
+        if (!pending) return;
+        if (now_seconds() >= deadline) break;
+        usleep(3000);
+    }
+    for (int i = 0; i < count; ++i) {
+        if (*slots[i] > 0 && child_pending(*slots[i])) kill(*slots[i], SIGKILL);
+        else *slots[i] = 0;
+    }
+    for (int i = 0; i < count; ++i) {
+        if (*slots[i] <= 0) continue;
+        while (waitpid(*slots[i], NULL, 0) < 0 && errno == EINTR) {}
+        *slots[i] = 0;
+    }
 }
 
 static void kill_child(pid_t *pid) {
-    if (*pid <= 0) return;
-    kill(*pid, SIGTERM);
-    wait_child(*pid, 1500);
-    *pid = 0;
+    stop_group(&pid, 1);
 }
 
 static void close_fd(int *fd) {
@@ -1269,7 +1294,7 @@ static void probe_alsa_buffer(struct session *s) {
  * 仅用于 DASH 拆分模式（音频独立进程）——durl 音视频同进程，重启会连带音频。
  * 返回 0 = 已重启（调用方应 `return video_thread(arg)` 重入主循环），-1 = 启动失败。
  * resyncing 置位至首帧产出（JS 显示"加载中…"）。 */
-static int respawn_video_at(struct session *s, long long target_ms) {
+static int respawn_video_locked(struct session *s, long long target_ms) {
     if (target_ms < s->start_ms) target_ms = s->start_ms;
     if (s->duration_ms > 0) {
         long long hi = s->start_ms + s->duration_ms - 1000;
@@ -1293,6 +1318,13 @@ static int respawn_video_at(struct session *s, long long target_ms) {
         return -1;
     }
     return 0;
+}
+
+static int respawn_video_at(struct session *s, long long target_ms) {
+    pthread_mutex_lock(&child_mu);
+    int rc = s->stop_flag ? -1 : respawn_video_locked(s, target_ms);
+    pthread_mutex_unlock(&child_mu);
+    return rc;
 }
 
 /* 触发闸门（v2.2.0）：冷却 + 滚动窗口限流。
@@ -1575,6 +1607,8 @@ static void *video_thread(void *arg) {
 
     if (failed && !s->ever_played && s->frames == 0 && s->audio_enabled && !s->retried_no_audio && !s->resync_timeout) {
         /* 无音轨时 ffmpeg 会因第二个输出没有流而整体失败：去掉音频输出重来一次 */
+        pthread_mutex_lock(&child_mu);
+        if (s->stop_flag) { pthread_mutex_unlock(&child_mu); return NULL; }
         s->retried_no_audio = 1;
         s->audio_enabled = 0;
         s->paced = 1;
@@ -1585,7 +1619,9 @@ static void *video_thread(void *arg) {
         close_fd(&s->aplay_fd);
         clock_gettime(CLOCK_MONOTONIC, &s->started_at);
         s->video_spawn_at = now_seconds();
-        if (spawn_ffmpeg(s, s->start_ms, 0) == 0 && spawn_aplay(s, NULL) == 0) {
+        int retry_ok = spawn_ffmpeg(s, s->start_ms, 0) == 0 && spawn_aplay(s, NULL) == 0;
+        pthread_mutex_unlock(&child_mu);
+        if (retry_ok) {
             return video_thread(arg);
         }
         set_error(s, "无音轨重试失败");
@@ -1795,11 +1831,10 @@ static void *audio_writer_thread(void *arg) {
 
 static void stop_children(struct session *s) {
     s->stop_flag = 1;
-    if (s->ff_pid > 0) kill(s->ff_pid, SIGCONT);
-    if (s->aplay_pid > 0) kill(s->aplay_pid, SIGCONT);
-    kill_child(&s->ff_pid);
-    kill_child(&s->ff_a_pid); /* v1.6.0 音频独立进程 */
-    kill_child(&s->aplay_pid);
+    pthread_mutex_lock(&child_mu);
+    pid_t *children[] = { &s->ff_pid, &s->ff_a_pid, &s->aplay_pid };
+    stop_group(children, 3);
+    pthread_mutex_unlock(&child_mu);
     if (s->vth_started) {
         pthread_join(s->vth, NULL);
         s->vth_started = 0;
