@@ -97,20 +97,20 @@ export function resetStorageMemory() {
 
 let writeChain = Promise.resolve();
 
-// 只能在写入链内调用
+// 只能在写入链内调用。→ 是否确认已写入持久存储（无持久存储的环境只写内存，视为成功）
 async function persist(key, value) {
   MEMORY[key] = value;
   const pair = getSetPair(key);
-  if (!pair) return;
+  if (!pair) return true;
   try {
     await withTimeout(pair.set(value), 3000);
     const back = await withTimeout(pair.get(), 3000);
-    if (!(back && !back.__timeout && normalizeStoredValue(back) === value)) {
-      logWarn('[storage] 写入未持久化: ' + key);
-    }
+    if (back && !back.__timeout && normalizeStoredValue(back) === value) return true;
+    logWarn('[storage] 写入未持久化: ' + key);
   } catch (e) {
     logWarn('[storage] set 异常: ' + (e && e.message));
   }
+  return false;
 }
 
 function rawSet(key, value) {
@@ -177,8 +177,7 @@ export function updateJson(key, fn) {
     const current = parseStored(key, read.value, null);
     const next = fn(current);
     if (next === undefined) return { ok: true, value: current };
-    await persist(key, JSON.stringify(next));
-    return { ok: true, value: next };
+    return { ok: await persist(key, JSON.stringify(next)), value: next };
   };
   const result = writeChain.then(run, run);
   writeChain = result.catch(() => {});

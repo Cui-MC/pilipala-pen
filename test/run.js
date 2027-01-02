@@ -2271,6 +2271,23 @@ async function main() {
     await Promise.all([rememberSearch('guest', 'a'), rememberSearch('guest', 'b')]);
     assert.strictEqual((await recentSearches('guest')).length, 2);
   });
+  await test('storage: 写入失败返回 false，页面不谎报已保存', async () => {
+    const { clearSearches } = await import('../src/services/library_extra.js');
+    const fs = fakeStore({});
+    assert.strictEqual(await store.setJson('k_ok', 1), true);
+    fs.failWrite.add('k_bad');
+    assert.strictEqual(await store.setJson('k_bad', 1), false);
+    assert.strictEqual((await store.updateJson('k_bad', () => 2)).ok, false);
+    fs.failWrite.add('bili_search_recent_guest');
+    assert.strictEqual(await clearSearches('guest'), false);
+    fs.failWrite.add('bvp_live');
+    const page = loadPage({
+      input: { open: async () => ({ confirmed: true, text: '10.0.0.1:2050' }) },
+      normalizeLive: store.normalizeLive, normalizeLiveAddr: store.normalizeLiveAddr, saveLive: store.saveLive, logWarn: () => {}
+    }, { netMode: 'guest', gen: 1, live: store.normalizeLive(null), checkLiveAddr: async () => {} });
+    await page.onLiveAddrEdit();
+    assert.ok(page.liveNote.indexOf('未能保存') >= 0, page.liveNote);
+  });
 }
 
 main().then(

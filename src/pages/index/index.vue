@@ -1712,10 +1712,11 @@ export default {
         this.live = normalizeLive(
           Object.assign({}, this.live, { addr: addr, resolvedAddr: '', resolvedAt: 0 })
         );
-        saveLive(this.live);
+        const saved = await saveLive(this.live);
+        if (this.gen !== myGen) return;
         this.liveActiveAddr = '';
         this.liveTestText = '';
-        this.liveNote = addr ? '已保存：' + addr : '已清空服务器地址';
+        this.liveNote = !saved ? '未能保存，重启后会丢失，请重试' : addr ? '已保存：' + addr : '已清空服务器地址';
         logWarn('[live] addr saved len=' + addr.length);
         if (addr) this.checkLiveAddr(true).catch(() => {});
       } finally {
@@ -1792,7 +1793,7 @@ export default {
     },
     searchOwner(){const x=this.session&&this.session.login;return this.netMode==='account'&&x?String(x.mid||x.DedeUserID||'guest'):'guest';},
     async useRecentSearch(word){const gen=this.gen,owner=this.searchOwner();if(this.netMode==='offline'){this.statusText='离线模式禁止搜索';return;}this.keyword=word;this.searchResults={video:[],article:[],live:[]};this.searchPages={video:1,article:1,live:1};this.searchNoMoreMap={video:false,article:false,live:false};const recent=await rememberSearch(owner,word);if(gen!==this.gen||owner!==this.searchOwner()||this.netMode==='offline')return;this.searchRecent=recent;await this.selectTab('search');},
-    async clearRecentSearch(){const key=this.searchOwner();if(!this.confirmAction('clear-search:'+key))return;await clearSearches(key);const recent=await recentSearches(key);if(key!==this.searchOwner())return;this.searchRecent=recent;this.statusText='搜索记录已清空';},
+    async clearRecentSearch(){const key=this.searchOwner();if(!this.confirmAction('clear-search:'+key))return;const saved=await clearSearches(key);const recent=await recentSearches(key);if(key!==this.searchOwner())return;this.searchRecent=recent;this.statusText=saved?'搜索记录已清空':'清空未能保存，请重试';},
     favoriteOwner(){const x=this.session&&this.session.login;return x?String(x.mid||x.DedeUserID||''):'';},
     async openFavorites(){
       this.mineView='favorites';this.extraFolder=null;this.extraItems=[];this.extraFolders=[];this.extraMore=false;this.extraNote='';const epoch=++this.extraEpoch,gen=this.gen;
@@ -3220,7 +3221,7 @@ export default {
           loginVia: 'tv'
         })
       });
-      await saveSession(merged);
+      const saved = await saveSession(merged);
       if(myGen!==this.gen)return; // 归一化落盘（用户要求：保存登录信息）
       this.client.setCookie(cookieFromSession(await loadSession()));
       // Cookie 已变更 → 立即作废登录前的匿名推荐缓存（放在 nav 验证之前：
@@ -3252,7 +3253,7 @@ export default {
       await this.sleep(1200);
       if (myGen !== this.gen) return;
       this.mineView = 'accounts';
-      this.accountNote = '扫码登录成功';
+      this.accountNote = saved ? '扫码登录成功' : '扫码登录成功，但未能保存，重启后需重新登录';
     },
     onCancelQr() {
       this.gen++; // 轮询循环 guard 退出
@@ -3494,14 +3495,14 @@ export default {
         if(p.state==='error'){ this.qr.state='error'; this.qr.message=p.message; return; }
         const sess=await loadSession();
         sess.login={ SESSDATA:p.cookies.SESSDATA, bili_jct:p.cookies.bili_jct||'', DedeUserID:p.cookies.DedeUserID||'', DedeUserID__ckMd5:p.cookies['DedeUserID__ckMd5']||'', expiresAt:Number(p.cookies.Expires)||0, mid:p.mid, uname:'', level:0, face:'', loggedAt:Date.now(), refreshToken:p.refreshToken, loginVia:'web' };
-        await saveSession(sess);
+        const saved=await saveSession(sess);
         this.session=await loadSession();
         this.netMode='account'; await setJson('bili_mode','account');
         this.applyIdentity();
         this.accounts=await rememberAccount(this.session);
         this.profileStatus='验证中…';
         await this.onRefreshProfile();
-        this.mineView='accounts'; this.qrMode='tv'; this.accountNote='网页扫码登录成功';
+        this.mineView='accounts'; this.qrMode='tv'; this.accountNote=saved?'网页扫码登录成功':'网页扫码登录成功，但未能保存，重启后需重新登录';
         logWarn('[bili] web qr login ok mid='+p.mid);
         return;
       }
@@ -3521,14 +3522,14 @@ export default {
         if(!SESSDATA){this.accountNote='未找到 SESSDATA，请粘贴完整 Cookie';return;}
         const sess=await loadSession();
         sess.login={ SESSDATA:SESSDATA, bili_jct:jct, DedeUserID:uid, DedeUserID__ckMd5:ckmd5, expiresAt:0, mid:Number(uid)||0, uname:'', level:0, face:'', loggedAt:Date.now() };
-        await saveSession(sess);
+        const saved=await saveSession(sess);
         this.session=await loadSession();
         this.netMode='account'; await setJson('bili_mode','account');
         this.applyIdentity();
         this.accounts=await rememberAccount(this.session);
         this.profileStatus='验证中…';
         await this.onRefreshProfile();
-        this.accountNote='Cookie 已导入';
+        this.accountNote=saved?'Cookie 已导入':'Cookie 已导入，但未能保存，重启后需重新导入';
         logWarn('[bili] cookie imported len='+SESSDATA.length);
       }catch(e){ this.accountNote='导入失败：'+((e&&e.message)||e); }
       finally{ this.imBusy=false; }
