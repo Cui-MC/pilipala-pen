@@ -287,6 +287,9 @@ export function createClient(opts) {
         wbiPending = null;
         if (r.ok) wbiCache = { keys: r, at: now() };
         return r;
+      }, (e) => {
+        wbiPending = null;
+        throw e;
       });
     }
     return wbiPending;

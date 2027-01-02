@@ -8,10 +8,10 @@ export async function rememberAccount(session){
   if(!id)return loadAccounts();
   const entry=Object.assign({},session,{id});
   const r=await updateJson(KEY,v=>[entry].concat(accountList(v).filter(x=>x.id!==id)));
-  return r.ok?r.value:[entry];
+  return r.value||[entry];
 }
 export async function activateAccount(account){if(!account||!account.login)throw new Error('无效账号');await saveSession(account);}
-export async function forgetAccount(id){const r=await updateJson(KEY,v=>accountList(v).filter(x=>x.id!==id));return r.ok?r.value:[];}
+export async function forgetAccount(id){const r=await updateJson(KEY,v=>accountList(v).filter(x=>x.id!==id));return r.value||[];}
 export function confirmationGate(pending,action,now=Date.now()){
   return pending&&pending.action===action&&now<pending.until?{confirmed:true,pending:null}:{confirmed:false,pending:{action,until:now+10000}};
 }

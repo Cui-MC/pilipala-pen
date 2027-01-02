@@ -7,7 +7,7 @@ async function request(client,path,q){try{return await client.request(path,q);}c
 const validBV=x=>/^BV[0-9A-Za-z]{10}$/.test(x||'');
 const ownerKey=x=>String(x||'guest').replace(/[^0-9A-Za-z:_-]/g,'');
 export async function recentSearches(owner){const a=await getJson('bili_search_recent_'+ownerKey(owner),[]);return Array.isArray(a)?a.filter(x=>typeof x==='string').slice(0,12):[];}
-export async function rememberSearch(owner,word){const text=String(word||'').trim().slice(0,30);if(!text)return recentSearches(owner);const r=await updateJson('bili_search_recent_'+ownerKey(owner),v=>[text].concat(array(v).filter(x=>typeof x==='string'&&x!==text)).slice(0,12));return r.ok?r.value:[text];}
+export async function rememberSearch(owner,word){const text=String(word||'').trim().slice(0,30);if(!text)return recentSearches(owner);const r=await updateJson('bili_search_recent_'+ownerKey(owner),v=>[text].concat(array(v).filter(x=>typeof x==='string'&&x!==text)).slice(0,12));return r.value||[text];}
 export async function clearSearches(owner){return setJson('bili_search_recent_'+ownerKey(owner),[]);}
 export async function favoriteFolders(client,owner,offline){
  if(!/^\d+$/.test(String(owner||'')))return {ok:false,message:'请先登录账号'};
