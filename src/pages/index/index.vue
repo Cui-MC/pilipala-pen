@@ -3234,7 +3234,7 @@ export default {
       this.rcmdItems = [];
       logWarn('[bili] rcmd cache invalidated (login state changed)');
       const prof = parseNavProfile(await this.client.request(API.nav));
-      if (myGen !== this.gen) return;
+      if (myGen !== this.gen) { this.applyIdentity(); return; } // 用户已离开：恢复当前模式的 Cookie
       if (prof.ok) {
         const withProfile = await loadSession();
         withProfile.login = Object.assign({}, withProfile.login, {

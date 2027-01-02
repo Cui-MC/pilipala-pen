@@ -2404,6 +2404,20 @@ async function main() {
       playerMod.resetPlayerModuleCache();
     }
   });
+  await test('login: 扫码成功后用户已离开，客户端 Cookie 恢复当前身份', async () => {
+    fakeStore({});
+    let cookie = '';
+    const page = loadPage({
+      loadSession: store.loadSession, saveSession: store.saveSession, cookieFromSession,
+      parseNavProfile: (x) => x, API: { nav: '/nav' }, logWarn: () => {}
+    }, { netMode: 'guest', gen: 1, qr: {}, session: { buvid3: 'B3' } });
+    page.client = {
+      setCookie: (c) => { cookie = c; },
+      request: async () => { page.gen++; return { ok: false }; }
+    };
+    await page.onLoginSuccess({ cookies: { SESSDATA: 'secret' } }, 1);
+    assert.strictEqual(cookie, 'buvid3=B3');
+  });
 }
 
 main().then(
