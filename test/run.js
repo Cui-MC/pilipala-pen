@@ -2288,6 +2288,35 @@ async function main() {
     await page.onLiveAddrEdit();
     assert.ok(page.liveNote.indexOf('未能保存') >= 0, page.liveNote);
   });
+  await test('history: 账号模式的云端列表不落盘，检查点/移除/退出只动本地历史', async () => {
+    const h = await import('../src/services/history.js');
+    const { loadLocalLibrary } = await import('../src/services/local_library.js');
+    const local = { version: 1, items: [{ bvid: bv(1), cid: 1, title: '本地' }, { bvid: bv(2), cid: 2, title: '本地2' }] };
+    const fs = fakeStore({ bili_history: local });
+    const localIds = () => fs.json('bili_history').items.map((x) => x.bvid);
+    const settle = () => store.updateJson('k_settle', () => undefined);
+    const page = loadPage({
+      saveHistory: h.saveHistory, patchLocalHistory: h.patchLocalHistory, removeLocalHistory: h.removeLocalHistory,
+      loadLocalLibrary, confirmationGate: () => ({ confirmed: true, pending: null }),
+      forgetAccount: async () => [], saveSession: async () => true, setJson: store.setJson, logWarn: () => {}
+    }, {
+      netMode: 'account', gen: 1, session: { login: { SESSDATA: 's', mid: 7 } }, library: { privateHistory: false, items: [] },
+      history: [{ bvid: bv(9), cid: 9, title: '云端' }, { bvid: bv(1), cid: 1, title: '云端同名' }],
+      play: { state: 'playing', positionMs: 30000, session: { bvid: bv(1), cid: 5, outWidth: 254 } },
+      applyIdentity: () => {}
+    });
+    page.checkpointPlayback();
+    await settle();
+    assert.deepStrictEqual(localIds(), [bv(1), bv(2)]);
+    assert.strictEqual(fs.json('bili_history').items[0].positionMs, 30000);
+    page.onRemoveHistory(bv(2));
+    await settle();
+    assert.deepStrictEqual(localIds(), [bv(1)]);
+    await page.onLogout();
+    assert.deepStrictEqual(page.history.map((x) => x.bvid), [bv(1)]);
+    await h.recordLocalHistory({ bvid: bv(3), title: '新', at: 5 });
+    assert.deepStrictEqual(localIds(), [bv(3), bv(1)]);
+  });
 }
 
 main().then(

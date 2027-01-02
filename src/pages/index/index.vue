@@ -698,7 +698,7 @@ import { APP_VERSION, fetchLatestRelease, isNewer, mirrorNames, getPreferredMirr
 import { getMigrateState, migrateHint, importLegacy } from '../../services/migrate.js';
 import { fetchDynamicFeed } from '../../services/bili/dynamic.js';
 import { API, APP_UA } from '../../services/bili/piliplus_api.js';
-import { loadHistory, saveHistory, pushHistory, formatHistoryTime } from '../../services/history.js';
+import { loadHistory, saveHistory, pushHistory, formatHistoryTime, patchLocalHistory, removeLocalHistory } from '../../services/history.js';
 import {
   parseGenerate,
   parsePoll,
@@ -1212,7 +1212,7 @@ export default {
     onRemoveHistory(bvid) {
       this.history = this.history.filter((x) => x.bvid !== bvid);
       this.historyClearArmed = false;
-      saveHistory({ version: 1, items: this.history });
+      removeLocalHistory(bvid);
     },
     onClearHistory() {
       if (!this.historyClearArmed) {
@@ -2340,11 +2340,10 @@ export default {
     checkpointPlayback() {
       const session = this.play.session;
       if (this.library.privateHistory || !session || session.live || this.play.state === 'loading' || !session.outWidth) return;
+      const patch = { cid: session.cid, positionMs: this.play.state === 'ended' ? 0 : Math.max(0, this.play.positionMs || 0) };
       const entry = this.history.filter((h) => h.bvid === session.bvid)[0];
-      if (!entry) return;
-      entry.cid = session.cid;
-      entry.positionMs = this.play.state === 'ended' ? 0 : Math.max(0, this.play.positionMs || 0);
-      saveHistory({ version: 1, items: this.history });
+      if (entry) Object.assign(entry, patch); // 页面列表（账号模式下是云端数据）只改内存
+      patchLocalHistory(session.bvid, patch);
     },
     async retryPlayback() {
       if (!this.retryItem || this.play.state === 'loading') return;
@@ -3295,6 +3294,7 @@ export default {
       // 退出后推荐应回到匿名形态 → 同样作废缓存
       this.rcmdItems = [];
       logWarn('[bili] logout; rcmd cache invalidated');
+      await this.refreshCloud(); // 访客模式改显示本地记录
     },
     openAccounts(){ this.mineView='accounts'; this.accountNote=''; },
     async checkUpdate(){
