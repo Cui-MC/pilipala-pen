@@ -128,6 +128,15 @@ export async function resolveVideoUrl(ctx, item) {
   }
   // 无条件 view：权威 cid/时长/标题 + **显示宽高**（feed 层没有 width/height；
   // 竖屏稿件靠 view.dimension 算真实信箱比例，否则会被拉伸成横屏）
+  // 列表里已带 cid 时，播放地址与 view 同时请求；最终 cid 不同（云端进度在别的分 P）就丢弃重取
+  const nowSec = () => (ctx.nowSec ? ctx.nowSec() : Math.floor(Date.now() / 1000));
+  const early = Number(item.cid) > 0 ? { cid: Number(item.cid), qn: DASH_QN_LADDER[0], res: null } : null;
+  if (early) {
+    early.res = ensureMixin(ctx).then((key) => {
+      const q = key ? buildPlayurlQuery({ bvid: item.bvid, cid: early.cid, qn: early.qn, fnval: 16 }, key, nowSec()) : null;
+      return q && q.ok && !cancelled(ctx) ? ctx.client.fetchPlayurl(q.query) : null;
+    }).catch(() => null);
+  }
   const v = await ctx.client.fetchView(item.bvid);
   if (cancelled(ctx)) return { ok: false, stage: 'cancel', message: '已取消' };
   if (!v.ok) return { ok: false, stage: 'view', subStage: v.stage, message: v.message };
@@ -151,7 +160,6 @@ export async function resolveVideoUrl(ctx, item) {
   const mixin = await ensureMixin(ctx);
   if (cancelled(ctx)) return { ok: false, stage: 'cancel', message: '已取消' };
   if (!mixin) return { ok: false, stage: 'wbi', message: 'WBI 密钥获取失败' };
-  const nowSec = () => (ctx.nowSec ? ctx.nowSec() : Math.floor(Date.now() / 1000));
   const fatal = (res) => res && res.stage === 'api' && (res.code === -404 || res.code === 62002 || res.code === 62004);
 
   // —— 主路径：DASH 双流（fnval=16）
@@ -165,7 +173,8 @@ export async function resolveVideoUrl(ctx, item) {
     const qn = DASH_QN_LADDER[i];
     const built = buildPlayurlQuery({ bvid: item.bvid, cid: cid, qn: qn, fnval: 16 }, mixin, nowSec());
     if (!built.ok) return { ok: false, stage: 'param', message: built.message };
-    const res = await ctx.client.fetchPlayurl(built.query);
+    const ready = early && early.cid === cid && early.qn === qn ? await early.res : null;
+    const res = ready && ready.ok ? ready : await ctx.client.fetchPlayurl(built.query);
     if (cancelled(ctx)) return { ok: false, stage: 'cancel', message: '已取消' };
     const parsed = parseDashResponse(res, qn, true, ctx.hw, ctx.avoidHost);
     if (!parsed.ok) {

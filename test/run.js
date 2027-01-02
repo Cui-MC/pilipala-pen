@@ -134,6 +134,31 @@ async function main() {
   const { fetchFavoriteFolders, fetchFavoriteVideos, fetchFavoriteStates, changeFavorite, fetchAccountStats } = await import('../src/services/bili/account.js');
   const { resumePosition } = await import('../src/services/play_session.js');
   const { touchX, draggedRatio } = await import('../src/services/progress.js');
+  test('选流与起播：硬解选 60 帧最小档；列表 cid 并行取流，cid 变了就重取', async () => {
+    const { parseDashResponse } = await import('../src/services/bili/playurl.js');
+    const { resolveVideoUrl } = await import('../src/services/play_session.js');
+    const v = (id, w, h, frameRate, codecs, bandwidth) => ({ id, width: w, height: h, frameRate, codecs, bandwidth,
+      baseUrl: 'https://upos-a.bilivideo.com/' + id + codecs.slice(0, 4) + '.m4s', backupUrl: ['https://upos-b.bilivideo.com/' + id + '.m4s'] });
+    const res = { ok: true, data: { timelength: 60000, dash: {
+      video: [v(120, 3840, 2160, '60.000', 'hvc1.1.6.L153', 9e6), v(125, 1920, 1080, '60', 'hvc1.2.4.L150', 2e6), v(116, 1920, 1080, '60.000', 'avc1.640032', 5e6),
+        v(116, 1920, 1080, '16000/266', 'hvc1.1.6.L150.90', 2e6), v(16, 640, 360, '30.000', 'avc1.64001E', 3e5), v(16, 640, 360, '30.000', 'hvc1.1.6.L120', 2e5)],
+      audio: [v(30216, 0, 0, '', 'mp4a.40.2', 66000)] } } };
+    const pick = (hw, avoid) => { const r = parseDashResponse(res, 16, true, hw, avoid); return [r.qn, r.hwCodec, r.codecs.slice(0, 6)].join(); };
+    assert.strictEqual(pick('fast'), '116,hevc,hvc1.1');
+    assert.strictEqual(pick('low'), '16,hevc,hvc1.1');
+    assert.strictEqual(pick(''), '16,,avc1.6'); // 软解行为不变
+    assert.ok(parseDashResponse(res, 16, true, 'fast', (h) => h === 'upos-a.bilivideo.com').videoUrl.indexOf('upos-b') > 0);
+    const calls = [];
+    const ctx = (progress) => ({ hw: 'fast', progress, mixinMemo: {}, client: {
+      fetchWbiKeys: async () => ({ ok: true, imgKey: '7cd084941338484aae1ad9425b84077c', subKey: '4932caff0ff746eab6f01bf08b70ac45' }),
+      fetchView: async () => ({ ok: true, cid: 11, duration: 60, pages: [{ cid: 11, duration: 60 }, { cid: 22, duration: 60 }] }),
+      fetchPlayurl: async (q) => { calls.push(/cid=(\d+)/.exec(q)[1]); return res; } } });
+    const item = { bvid: 'BV1xx411c7mD', cid: 11 };
+    assert.strictEqual((await resolveVideoUrl(ctx(null), item)).cid, 11);
+    assert.deepStrictEqual(calls.splice(0), ['11']);
+    const other = await resolveVideoUrl(ctx(Promise.resolve({ ok: true, found: true, cid: 22, progress: 30 })), item);
+    assert.deepStrictEqual([other.cid, other.startMs, calls.join()], [22, 30000, '11,22']);
+  });
   test('播放进度：旧历史兼容、无效进度清理、结尾从头播放', async () => {
     const { normalizeHistory } = await import('../src/services/history.js');
     const h = normalizeHistory({ version: 1, items: [{ bvid: 'BV1234567890', positionMs: Infinity }] });
