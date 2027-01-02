@@ -3614,7 +3614,7 @@ export default {
       let bad = 0;
       try {
         for (let i = 0; i < n; i++) {
-          const r = await this.client.fetchWbiKeys();
+          const r = await this.client.fetchWbiKeys(true);
           if (r.ok) {
             if (r.via === 'native') okNative++;
             else okJsapi++;

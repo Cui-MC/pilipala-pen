@@ -2430,6 +2430,68 @@ async function main() {
     assert.strictEqual(offlineResult(Object.assign({}, saved, cached)).startMs, 42000);
     assert.strictEqual(offlineResult(Object.assign({}, saved, cached, { positionMs: 119000 })).startMs, 0);
   });
+  const navBody = (c) => JSON.stringify({ code: -101, data: { wbi_img: { img_url: 'https://x/' + c.repeat(32) + '.png', sub_url: 'https://x/' + c.repeat(32) + '.png' } } });
+  const reply = (obj) => ({ statusCode: 200, body: typeof obj === 'string' ? obj : JSON.stringify(obj) });
+
+  await test('client: WBI 密钥缓存并共享在途请求，-352/-403 换密钥只重试一次', async () => {
+    let navs = 0, calls = 0, clock = 1000;
+    let answers = [];
+    const c = createClient({
+      now: () => clock,
+      get: async (url) => {
+        if (url.indexOf('/nav') >= 0) { navs++; return reply(navBody('a')); }
+        if (url.indexOf('/spi') >= 0) return reply({ code: 0, data: { b_3: 'b' } });
+        calls++;
+        return reply(answers.shift() || { code: 0, data: {} });
+      }
+    });
+    await Promise.all([c.fetchWbiKeys(), c.fetchWbiKeys()]);
+    await c.signedRequest('/x/a', {});
+    assert.strictEqual(navs, 1);
+    clock += 600001;
+    await c.fetchWbiKeys();
+    assert.strictEqual(navs, 2);
+    answers = [{ code: -352 }];
+    calls = 0;
+    assert.strictEqual((await c.signedRequest('/x/a', {})).ok, true);
+    assert.deepStrictEqual([navs, calls], [3, 2]);
+    answers = [{ code: -403 }, { code: -403 }, { code: -403 }];
+    calls = 0;
+    assert.strictEqual((await c.signedRequest('/x/a', {})).code, -403);
+    assert.strictEqual(calls, 2);
+  });
+  await test('client: statusCode=0 带错误文本 → transport', async () => {
+    const c = createClient({ get: async () => ({ statusCode: 0, body: null, errorMessage: 'Resolving timed out' }) });
+    const a = await c.request('/x/a');
+    const b = await c.getText('https://x/s.json');
+    assert.deepStrictEqual([a.ok, a.stage, b.ok, b.stage], [false, 'transport', false, 'transport']);
+    assert.strictEqual(a.message, 'Resolving timed out');
+  });
+  await test('client: buvid 获取失败 30 秒后可重试', async () => {
+    let clock = 5000, spi = 0;
+    const c = createClient({
+      now: () => clock,
+      get: async () => {
+        spi++;
+        if (spi === 1) throw new Error('down');
+        return reply({ code: 0, data: { b_3: 'b3' } });
+      }
+    });
+    assert.strictEqual(await c.ensureBuvid(), false);
+    assert.strictEqual(await c.ensureBuvid(), false);
+    assert.strictEqual(spi, 1);
+    clock += 30001;
+    assert.ok(await c.ensureBuvid());
+    assert.strictEqual(spi, 2);
+  });
+  await test('client: playurl 只有 v_voucher 没有流 → -352', async () => {
+    let data = { v_voucher: 'v' };
+    const c = createClient({ get: async () => reply({ code: 0, data }) });
+    const r = await c.fetchPlayurl('a=1');
+    assert.deepStrictEqual([r.ok, r.stage, r.code], [false, 'api', -352]);
+    data = { v_voucher: 'v', durl: [] };
+    assert.strictEqual((await c.fetchPlayurl('a=1')).ok, true);
+  });
 }
 
 main().then(
