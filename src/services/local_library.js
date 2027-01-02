@@ -10,7 +10,7 @@ export async function loadLocalLibrary(){
   return {history:h,later:localItems(a.concat(b))};
 }
 export async function saveLocalHistory(item,progress=0){
-  const record=Object.assign({},item,{durationSec:item.durationSec||Math.floor((item.durationMs||0)/1000),progress:Math.floor(progress/1000),at:Date.now()});
+  const record=Object.assign({},item,{durationSec:item.durationSec||Math.floor((item.durationMs||0)/1000),progress:Math.floor(progress/1000),positionMs:Math.max(0,Math.floor(Number(progress)||0)),at:Date.now()});
   await updateJson(KEYS.history,v=>({version:1,items:localItems([record].concat(localItems(v)))}));
 }
 // 本地稍后再看的唯一写入口。capped=true 时沿用“稍后看”按钮的校验与 10 条上限。

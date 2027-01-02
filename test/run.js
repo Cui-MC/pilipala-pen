@@ -2418,6 +2418,18 @@ async function main() {
     await page.onLoginSuccess({ cookies: { SESSDATA: 'secret' } }, 1);
     assert.strictEqual(cookie, 'buvid3=B3');
   });
+  await test('offline: 本地历史保存 positionMs，离线播放从断点续播', async () => {
+    const { offlineResult } = await import('../src/services/offline.js');
+    const { saveLocalHistory } = await import('../src/services/local_library.js');
+    const h = await import('../src/services/history.js');
+    fakeStore({});
+    await saveLocalHistory({ bvid: bv(1), durationMs: 120000 }, 42000);
+    const saved = (await h.loadHistory()).items[0];
+    assert.strictEqual(saved.positionMs, 42000);
+    const cached = { localPath: '/userdisk/penbili-cache/' + bv(1) + '.mp4', durationSec: 120 };
+    assert.strictEqual(offlineResult(Object.assign({}, saved, cached)).startMs, 42000);
+    assert.strictEqual(offlineResult(Object.assign({}, saved, cached, { positionMs: 119000 })).startMs, 0);
+  });
 }
 
 main().then(
