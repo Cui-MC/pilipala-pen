@@ -680,7 +680,7 @@ import { fetchAccountStats, fetchFavoriteFolders, fetchFavoriteVideos, fetchFavo
 import { fetchChapters } from '../../services/bili/playback.js';
 import { fetchArticle } from '../../services/bili/article.js';
 import { createClient, cookieFromSession, DEFAULT_UA, REFERER } from '../../services/bili/client.js';
-import { KEYS, getJson, setJson, loadSession, logWarn, loadLive, saveLive, normalizeLive, normalizeLiveAddr, LIVE_LIMITS } from '../../services/storage.js';
+import { KEYS, getJson, setJson, loadSession, logWarn, loadLiveAndUpgrade, saveLive, normalizeLive, normalizeLiveAddr, LIVE_LIMITS } from '../../services/storage.js';
 import { ensureLiveAddr } from '../../services/live.js';
 import { loadLibrary, saveLibrary, normalizeLibrary, toggleWatchLater } from '../../services/library.js';
 import { loadLocalLibrary, saveLocalHistory, toggleLocalLater } from '../../services/local_library.js';
@@ -1244,10 +1244,9 @@ export default {
       const localLib = await loadLocalLibrary();
       this.watchLater = localLib.later;
       this.offlineItems = await loadOffline();
-      this.live = await loadLive();
-      // 回写一次：normalizeLive 可能做了 schema 迁移（如 v1→v2 把画质 480/360 纠正为匹配屏幕的 254），
-      // 落盘后存储即与内存一致，避免"设置里显示旧值"的错觉。
-      saveLive(this.live);
+      // normalizeLive 可能做了 schema 迁移（如 v1→v2 把画质 480/360 纠正为匹配屏幕的 254），
+      // 仅在读取成功且确有改动时回写：读取超时绝不能用默认值覆盖已有设置。
+      this.live = await loadLiveAndUpgrade();
       const sess = await loadSession();
       this.performanceMode=false; // CPU-frequency changes are deferred by user.
       this.session = sess;

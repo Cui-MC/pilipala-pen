@@ -58,44 +58,63 @@ function withTimeout(p, ms) {
   });
 }
 
-async function rawGet(key) {
+// → {ok, value}。ok=false 表示读取失败（超时/异常/错误码）且内存无缓存，
+//   与"键不存在"（ok=true, value=''）区分：读取失败时读改写调用方不得写入。
+async function rawRead(key) {
+  const cached = () => (typeof MEMORY[key] === 'string' ? MEMORY[key] : '');
+  const failed = (why) => {
+    if (typeof MEMORY[key] === 'string') return { ok: true, value: MEMORY[key] };
+    logWarn('[storage] get ' + why + ': ' + key);
+    return { ok: false, value: '' };
+  };
   const pair = getSetPair(key);
-  if (!pair) return typeof MEMORY[key] === 'string' ? MEMORY[key] : '';
+  if (!pair) return { ok: true, value: cached() };
   try {
     const r = await withTimeout(pair.get(), 5000);
-    if (r && r.__timeout) {
-      logWarn('[storage] get 超时: ' + key);
-      return typeof MEMORY[key] === 'string' ? MEMORY[key] : '';
-    }
+    if (r && r.__timeout) return failed('超时');
     const v = normalizeStoredValue(r);
     if (v) {
       // 读到的值必须同步进内存缓存，否则后续读取会拿到空值并反过来覆盖存储
       MEMORY[key] = v;
-      return v;
+      return { ok: true, value: v };
     }
-    return typeof MEMORY[key] === 'string' ? MEMORY[key] : '';
+    // X7 的 getStorage 用 error: 3 表示键不存在。
+    if (r && typeof r === 'object' && r.error !== 3 && (r.error || r.code)) return failed('失败');
+    return { ok: true, value: cached() };
   } catch (e) {
-    return typeof MEMORY[key] === 'string' ? MEMORY[key] : '';
+    return e && e.error === 3 ? { ok: true, value: cached() } : failed('异常');
   }
+}
+
+async function rawGet(key) {
+  return (await rawRead(key)).value;
+}
+
+// 仅供单测隔离用：清空内存回退缓存
+export function resetStorageMemory() {
+  for (const k of Object.keys(MEMORY)) delete MEMORY[k];
 }
 
 let writeChain = Promise.resolve();
 
-function rawSet(key, value) {
-  const run = async () => {
-    MEMORY[key] = value;
-    const pair = getSetPair(key);
-    if (!pair) return;
-    try {
-      await withTimeout(pair.set(value), 3000);
-      const back = await withTimeout(pair.get(), 3000);
-      if (!(back && !back.__timeout && normalizeStoredValue(back) === value)) {
-        logWarn('[storage] 写入未持久化: ' + key);
-      }
-    } catch (e) {
-      logWarn('[storage] set 异常: ' + (e && e.message));
+// 只能在写入链内调用
+async function persist(key, value) {
+  MEMORY[key] = value;
+  const pair = getSetPair(key);
+  if (!pair) return;
+  try {
+    await withTimeout(pair.set(value), 3000);
+    const back = await withTimeout(pair.get(), 3000);
+    if (!(back && !back.__timeout && normalizeStoredValue(back) === value)) {
+      logWarn('[storage] 写入未持久化: ' + key);
     }
-  };
+  } catch (e) {
+    logWarn('[storage] set 异常: ' + (e && e.message));
+  }
+}
+
+function rawSet(key, value) {
+  const run = () => persist(key, value);
   writeChain = writeChain.then(run, run);
   return writeChain;
 }
@@ -134,8 +153,7 @@ export function logWarn(msg) {
   }
 }
 
-export async function getJson(key, fallback) {
-  const raw = await rawGet(key);
+function parseStored(key, raw, fallback) {
   if (!raw) return fallback;
   try {
     return JSON.parse(raw);
@@ -143,6 +161,28 @@ export async function getJson(key, fallback) {
     logWarn('[storage] JSON 损坏: ' + key);
     return fallback;
   }
+}
+
+export async function getJson(key, fallback) {
+  return parseStored(key, await rawGet(key), fallback);
+}
+
+// 串行读改写（挂在写入链上，并发修改不会互相覆盖）。
+// fn(当前值|null) 返回新值；返回 undefined 表示不写。读取失败时不调用 fn、不写入。
+// → {ok, value}
+export function updateJson(key, fn) {
+  const run = async () => {
+    const read = await rawRead(key);
+    if (!read.ok) return { ok: false };
+    const current = parseStored(key, read.value, null);
+    const next = fn(current);
+    if (next === undefined) return { ok: true, value: current };
+    await persist(key, JSON.stringify(next));
+    return { ok: true, value: next };
+  };
+  const result = writeChain.then(run, run);
+  writeChain = result.catch(() => {});
+  return result;
 }
 
 export function setJson(key, obj) {
@@ -303,6 +343,16 @@ export function normalizeLive(raw) {
 
 export async function loadLive() {
   return normalizeLive(await getJson(KEYS.live, null));
+}
+
+// 启动载入：仅当读取成功且归一化确实改动了已有内容（schema 迁移）时才回写
+export async function loadLiveAndUpgrade() {
+  let live = null;
+  await updateJson(KEYS.live, (raw) => {
+    live = normalizeLive(raw);
+    return raw && JSON.stringify(raw) !== JSON.stringify(live) ? live : undefined;
+  });
+  return live || normalizeLive(null);
 }
 
 export function saveLive(live) {

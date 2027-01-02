@@ -2195,6 +2195,82 @@ async function main() {
     const bad = await fetchDanmakuSegments(fake, 0, 0, 100);
     assert.strictEqual(bad.ok, false);
   });
+
+  // ---------------- 数据层回归（独占 fake $falcon，须在其它用例结束后串行执行） ----------------
+  await Promise.all(pending);
+  const store = await import('../src/services/storage.js');
+  function fakeStore(initial) {
+    const disk = new Map(Object.entries(initial || {}).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]));
+    const fs = { disk, failRead: new Set(), failWrite: new Set(), writes: [], json: (k) => (disk.has(k) ? JSON.parse(disk.get(k)) : null) };
+    if (store.resetStorageMemory) store.resetStorageMemory();
+    globalThis.$falcon = {
+      jsapi: {
+        storage: {
+          getStorage: async ({ key }) => {
+            if (fs.failRead.has(key)) throw new Error('read fail');
+            return disk.has(key) ? { data: disk.get(key) } : { error: 3 };
+          },
+          setStorage: async ({ key, data }) => {
+            fs.writes.push(key);
+            if (!fs.failWrite.has(key)) disk.set(key, data);
+            return {};
+          }
+        }
+      }
+    };
+    return fs;
+  }
+  const bv = (n) => 'BV' + String(n).padStart(10, '0');
+  // 载入真实 SFC 脚本，只取页面方法；依赖按用例注入
+  function loadPage(deps, state) {
+    const script = require('fs').readFileSync(require('path').join(__dirname, '../src/pages/index/index.vue'), 'utf8')
+      .split('<script>')[1].split('</script>')[0]
+      .replace(/import[\s\S]*?from\s*'[^']+';/g, '').replace('export default', 'return');
+    const component = new Function(...Object.keys(deps), script)(...Object.values(deps));
+    return Object.assign({}, component.methods, state);
+  }
+
+  await test('storage: 读取失败与键缺失区分，读改写不覆盖账号列表', async () => {
+    const { rememberAccount, forgetAccount } = await import('../src/services/accounts.js');
+    const old = [{ id: '1', login: { SESSDATA: 'a', mid: 1 } }];
+    const fs = fakeStore({ bili_accounts_v1: old });
+    fs.failRead.add('bili_accounts_v1');
+    await rememberAccount({ login: { SESSDATA: 'b', mid: 2 } });
+    await forgetAccount('1');
+    assert.deepStrictEqual(fs.json('bili_accounts_v1'), old);
+    fs.failRead.clear();
+    const list = await rememberAccount({ login: { SESSDATA: 'b', mid: 2 } });
+    assert.deepStrictEqual(list.map((x) => x.id), ['2', '1']);
+  });
+  await test('storage: 直播设置仅在读取成功且归一化有改动时回写', async () => {
+    let fs = fakeStore({ bvp_live: { version: 2, addr: 'http://a' } });
+    fs.failRead.add('bvp_live');
+    await store.loadLiveAndUpgrade();
+    assert.deepStrictEqual(fs.writes, []);
+    fs = fakeStore({});
+    await store.loadLiveAndUpgrade();
+    assert.deepStrictEqual(fs.writes, []);
+    fs = fakeStore({ bvp_live: store.normalizeLive({ version: 2, addr: 'http://a' }) });
+    await store.loadLiveAndUpgrade();
+    assert.deepStrictEqual(fs.writes, []);
+    fs = fakeStore({ bvp_live: { version: 1, addr: 'http://a', res: 480 } });
+    const live = await store.loadLiveAndUpgrade();
+    assert.strictEqual(live.addr, 'http://a');
+    assert.strictEqual(fs.json('bvp_live').res, 254);
+  });
+  await test('storage: updateJson 并发读改写不丢更新', async () => {
+    const { saveOffline, loadOffline } = await import('../src/services/offline.js');
+    const { saveLocalHistory, loadLocalLibrary } = await import('../src/services/local_library.js');
+    const { rememberSearch, recentSearches } = await import('../src/services/library_extra.js');
+    fakeStore({});
+    const off = (n) => ({ bvid: bv(n), localPath: '/userdisk/penbili-cache/' + bv(n) + '.mp4' });
+    await Promise.all([saveOffline(off(1)), saveOffline(off(2))]);
+    assert.strictEqual((await loadOffline()).length, 2);
+    await Promise.all([saveLocalHistory({ bvid: bv(1) }), saveLocalHistory({ bvid: bv(2) })]);
+    assert.strictEqual((await loadLocalLibrary()).history.length, 2);
+    await Promise.all([rememberSearch('guest', 'a'), rememberSearch('guest', 'b')]);
+    assert.strictEqual((await recentSearches('guest')).length, 2);
+  });
 }
 
 main().then(
