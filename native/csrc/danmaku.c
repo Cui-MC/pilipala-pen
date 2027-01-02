@@ -272,6 +272,8 @@ void dm_set(const char *text, int len) {
             narr = (DmItem *)realloc(arr, (size_t)cap * sizeof(DmItem));
             if (!narr) break;
             arr = narr;
+            /* realloc 不清零：未激活条目的 mask/stroke 会是野指针，dm_clear 时 free 即崩溃 */
+            memset(arr + g_n, 0, (size_t)(cap - g_n) * sizeof(DmItem));
         }
         copy = (char *)malloc((size_t)nx + 1);
         if (!copy) break;
