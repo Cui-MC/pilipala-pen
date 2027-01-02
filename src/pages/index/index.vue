@@ -682,7 +682,7 @@ import { fetchArticle } from '../../services/bili/article.js';
 import { createClient, cookieFromSession, DEFAULT_UA, REFERER } from '../../services/bili/client.js';
 import { KEYS, getJson, setJson, loadSession, logWarn, loadLiveAndUpgrade, saveLive, normalizeLive, normalizeLiveAddr, LIVE_LIMITS } from '../../services/storage.js';
 import { ensureLiveAddr } from '../../services/live.js';
-import { loadLibrary, saveLibrary, normalizeLibrary, toggleWatchLater } from '../../services/library.js';
+import { loadLibrary, saveLibrary, normalizeLibrary } from '../../services/library.js';
 import { loadLocalLibrary, saveLocalHistory, toggleLocalLater } from '../../services/local_library.js';
 import { syncLocalToCloud } from '../../services/sync.js';
 import { cloudAccount } from '../../services/cloud.js';
@@ -1192,18 +1192,23 @@ export default {
     isQueued(item) {
       return !!item && this.library.items.some((x) => x.bvid === item.bvid);
     },
-    onQueue(item) {
-      const result = toggleWatchLater(this.library, item);
-      this.library = result.library;
+    // 本地列表以存储为准：队列按钮与（访客/离线）“我的”页共用同一份
+    applyLocalLater(items) {
+      this.library.items = items;
+      if (this.netMode !== 'account') this.watchLater = items;
+    },
+    async onQueue(item) {
+      const result = await toggleLocalLater(item, true);
+      if (result.ok) this.applyLocalLater(result.items);
       this.libraryNote = result.message;
       if (this.mode === 'browse') this.statusText = result.message;
-      saveLibrary(this.library);
     },
-    onQueuePlaying() {
+    async onQueuePlaying() {
       const s = this.play.session;
       if (!s || s.live || this.play.state === 'loading') return;
-      this.onQueue(Object.assign({}, s, { durationSec: Math.floor((s.durationMs || 0) / 1000) }));
-      this.play.note = this.libraryNote;
+      const gen = this.gen;
+      await this.onQueue(Object.assign({}, s, { durationSec: Math.floor((s.durationMs || 0) / 1000) }));
+      if (gen === this.gen) this.play.note = this.libraryNote;
     },
     onPrivateHistory() {
       this.library.privateHistory = !this.library.privateHistory;
@@ -1243,6 +1248,7 @@ export default {
       this.migrateNote = migrateHint(this.migrateState);
       const localLib = await loadLocalLibrary();
       this.watchLater = localLib.later;
+      this.library.items = localLib.later;
       this.offlineItems = await loadOffline();
       // normalizeLive 可能做了 schema 迁移（如 v1→v2 把画质 480/360 纠正为匹配屏幕的 254），
       // 仅在读取成功且确有改动时回写：读取超时绝不能用默认值覆盖已有设置。
@@ -1862,7 +1868,7 @@ export default {
     cancelConfirmation(){this.pendingConfirm=null;this.confirmNote='';if(this.replyDraft)this.replyStatus='已取消发布';this.replyDraft=null;},
     async refreshCloud() {
       this.history=[];this.watchLater=[];
-      if(this.netMode!=='account'||!this.session||!this.session.login){const lib=await loadLocalLibrary();this.history=lib.history;this.watchLater=lib.later;this.cloudNote=this.netMode==='offline'?'离线模式 · 使用本地数据':'访客模式 · 本地稍后再看，不上报历史';return;}
+      if(this.netMode!=='account'||!this.session||!this.session.login){const lib=await loadLocalLibrary();this.history=lib.history;this.watchLater=this.library.items=lib.later;this.cloudNote=this.netMode==='offline'?'离线模式 · 使用本地数据':'访客模式 · 本地稍后再看，不上报历史';return;}
       const gen=this.gen, mid=String(this.session.login.DedeUserID||this.session.login.mid||'');
       this.cloudNote='正在读取账号数据…';
       const h=await this.cloud().history();const w=await this.cloud().later();
@@ -1898,7 +1904,7 @@ export default {
     async onToggleWatchLater() {
       const item=this.play.session;
       if(!item||!item.bvid)return;
-      if(this.netMode!=='account'){if(this.isWatchLater(item.bvid)&&!this.confirmAction('remove-local:'+item.bvid))return;this.watchLater=await toggleLocalLater(item);this.cacheNote='已更新本地稍后再看';return;}
+      if(this.netMode!=='account'){if(this.isWatchLater(item.bvid)&&!this.confirmAction('remove-local:'+item.bvid))return;const local=await toggleLocalLater(item);if(local.ok)this.applyLocalLater(local.items);this.cacheNote=local.ok?'已更新本地稍后再看':local.message;return;}
       const requestGen=this.gen;await this.refreshCloud();if(requestGen!==this.gen||this.netMode!=='account')return;
       const existing=this.watchLater.find(it=>it.bvid===item.bvid);
       if(existing&&!this.confirmAction('remove-later:'+item.bvid))return;

@@ -172,6 +172,12 @@ export async function getJson(key, fallback) {
   return parseStored(key, await rawGet(key), fallback);
 }
 
+// → {ok, value}：ok=false 表示读取失败（不是"没有数据"）
+export async function readJson(key) {
+  const read = await rawRead(key);
+  return { ok: read.ok, value: parseStored(key, read.value, null) };
+}
+
 // 串行读改写（挂在写入链上，并发修改不会互相覆盖）。
 // fn(当前值|null) 返回新值；返回 undefined 表示不写。读取失败时不调用 fn、不写入。
 // → {ok, value}

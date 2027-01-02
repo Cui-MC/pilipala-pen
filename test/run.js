@@ -124,11 +124,11 @@ async function main() {
     assert.deepStrictEqual(result.library, lib);
     assert.strictEqual(toggleWatchLater(lib, lib.items[0]).library.items.length, 9);
   });
-  test('本地资料：隐私偏好与队列持久化', async () => {
+  test('本地资料：隐私偏好持久化；队列只走稍后再看写入口', async () => {
     const lib = toggleWatchLater(normalizeLibrary(null), { bvid: 'BV1234567890', title: '稍后播放' }).library;
     lib.privateHistory = true;
     await saveLibrary(lib);
-    assert.deepStrictEqual(await loadLibrary(), lib);
+    assert.deepStrictEqual(await loadLibrary(), Object.assign({}, lib, { items: [] }));
   });
   const { fetchChapters } = await import('../src/services/bili/playback.js');
   const { fetchFavoriteFolders, fetchFavoriteVideos, fetchFavoriteStates, changeFavorite, fetchAccountStats } = await import('../src/services/bili/account.js');
@@ -2327,6 +2327,32 @@ async function main() {
     fs = fakeStore({ bvp_live: { version: 2, addr: 'http://new' } });
     assert.deepStrictEqual((await importLegacy(read)).kept, ['bvp_live']);
     assert.strictEqual(fs.json('bvp_live').addr, 'http://new');
+  });
+  await test('稍后再看：访客移除后，改设置不会让条目复活', async () => {
+    const lib = await import('../src/services/library.js');
+    const local = await import('../src/services/local_library.js');
+    const item = { bvid: bv(1), title: 't' };
+    const fs = fakeStore({ bili_library: { version: 1, items: [item] }, bili_watchlater: [item] });
+    const page = loadPage({
+      toggleLocalLater: local.toggleLocalLater, saveLibrary: lib.saveLibrary, toggleWatchLater: lib.toggleWatchLater,
+      loadLocalLibrary: local.loadLocalLibrary, player: { setVolume: async () => ({ ok: true }) }
+    }, {
+      netMode: 'guest', mode: 'browse', gen: 1, library: await lib.loadLibrary(), watchLater: [item],
+      confirmAction: () => true, play: { session: { bvid: bv(1) } }
+    });
+    await page.onToggleWatchLater();
+    await page.onVolume(-10);
+    await store.updateJson('k_settle', () => undefined);
+    assert.deepStrictEqual((await local.loadLocalLibrary()).later, []);
+    assert.strictEqual(fs.json('bili_library').volume, 90);
+    // 浏览页“稍后看”按钮与“我的”页同步
+    await page.onQueue({ bvid: bv(2), title: 'q' });
+    assert.deepStrictEqual(page.watchLater.map((x) => x.bvid), [bv(2)]);
+    await page.onQueue({ bvid: bv(2), title: 'q' });
+    assert.deepStrictEqual((await local.loadLocalLibrary()).later, []);
+    for (let i = 10; i < 20; i++) await page.onQueue({ bvid: bv(i), title: 'q' });
+    await page.onQueue({ bvid: bv(30), title: 'q' });
+    assert.ok(page.libraryNote.indexOf('已满') >= 0, page.libraryNote);
   });
 }
 
