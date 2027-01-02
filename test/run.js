@@ -124,11 +124,11 @@ async function main() {
     assert.deepStrictEqual(result.library, lib);
     assert.strictEqual(toggleWatchLater(lib, lib.items[0]).library.items.length, 9);
   });
-  test('本地资料：隐私偏好与队列持久化', async () => {
+  test('本地资料：隐私偏好持久化；队列只走稍后再看写入口', async () => {
     const lib = toggleWatchLater(normalizeLibrary(null), { bvid: 'BV1234567890', title: '稍后播放' }).library;
     lib.privateHistory = true;
     await saveLibrary(lib);
-    assert.deepStrictEqual(await loadLibrary(), lib);
+    assert.deepStrictEqual(await loadLibrary(), Object.assign({}, lib, { items: [] }));
   });
   const { fetchChapters } = await import('../src/services/bili/playback.js');
   const { fetchFavoriteFolders, fetchFavoriteVideos, fetchFavoriteStates, changeFavorite, fetchAccountStats } = await import('../src/services/bili/account.js');
@@ -2194,6 +2194,303 @@ async function main() {
     assert.strictEqual(fail.ok, false);
     const bad = await fetchDanmakuSegments(fake, 0, 0, 100);
     assert.strictEqual(bad.ok, false);
+  });
+
+  // ---------------- 数据层回归（独占 fake $falcon，须在其它用例结束后串行执行） ----------------
+  await Promise.all(pending);
+  const store = await import('../src/services/storage.js');
+  function fakeStore(initial) {
+    const disk = new Map(Object.entries(initial || {}).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]));
+    const fs = { disk, failRead: new Set(), failWrite: new Set(), writes: [], json: (k) => (disk.has(k) ? JSON.parse(disk.get(k)) : null) };
+    if (store.resetStorageMemory) store.resetStorageMemory();
+    globalThis.$falcon = {
+      jsapi: {
+        storage: {
+          getStorage: async ({ key }) => {
+            if (fs.failRead.has(key)) throw new Error('read fail');
+            return disk.has(key) ? { data: disk.get(key) } : { error: 3 };
+          },
+          setStorage: async ({ key, data }) => {
+            fs.writes.push(key);
+            if (!fs.failWrite.has(key)) disk.set(key, data);
+            return {};
+          }
+        }
+      }
+    };
+    return fs;
+  }
+  const bv = (n) => 'BV' + String(n).padStart(10, '0');
+  // 载入真实 SFC 脚本，只取页面方法；依赖按用例注入
+  function loadPage(deps, state) {
+    const script = require('fs').readFileSync(require('path').join(__dirname, '../src/pages/index/index.vue'), 'utf8')
+      .split('<script>')[1].split('</script>')[0]
+      .replace(/import[\s\S]*?from\s*'[^']+';/g, '').replace('export default', 'return');
+    const component = new Function(...Object.keys(deps), script)(...Object.values(deps));
+    return Object.assign({}, component.methods, state);
+  }
+
+  await test('storage: 读取失败与键缺失区分，读改写不覆盖账号列表', async () => {
+    const { rememberAccount, forgetAccount } = await import('../src/services/accounts.js');
+    const old = [{ id: '1', login: { SESSDATA: 'a', mid: 1 } }];
+    const fs = fakeStore({ bili_accounts_v1: old });
+    fs.failRead.add('bili_accounts_v1');
+    await rememberAccount({ login: { SESSDATA: 'b', mid: 2 } });
+    await forgetAccount('1');
+    assert.deepStrictEqual(fs.json('bili_accounts_v1'), old);
+    fs.failRead.clear();
+    const list = await rememberAccount({ login: { SESSDATA: 'b', mid: 2 } });
+    assert.deepStrictEqual(list.map((x) => x.id), ['2', '1']);
+  });
+  await test('storage: 直播设置仅在读取成功且归一化有改动时回写', async () => {
+    let fs = fakeStore({ bvp_live: { version: 2, addr: 'http://a' } });
+    fs.failRead.add('bvp_live');
+    await store.loadLiveAndUpgrade();
+    assert.deepStrictEqual(fs.writes, []);
+    fs = fakeStore({});
+    await store.loadLiveAndUpgrade();
+    assert.deepStrictEqual(fs.writes, []);
+    fs = fakeStore({ bvp_live: store.normalizeLive({ version: 2, addr: 'http://a' }) });
+    await store.loadLiveAndUpgrade();
+    assert.deepStrictEqual(fs.writes, []);
+    fs = fakeStore({ bvp_live: { version: 1, addr: 'http://a', res: 480 } });
+    const live = await store.loadLiveAndUpgrade();
+    assert.strictEqual(live.addr, 'http://a');
+    assert.strictEqual(fs.json('bvp_live').res, 254);
+  });
+  await test('storage: updateJson 并发读改写不丢更新', async () => {
+    const { saveOffline, loadOffline } = await import('../src/services/offline.js');
+    const { saveLocalHistory, loadLocalLibrary } = await import('../src/services/local_library.js');
+    const { rememberSearch, recentSearches } = await import('../src/services/library_extra.js');
+    fakeStore({});
+    const off = (n) => ({ bvid: bv(n), localPath: '/userdisk/penbili-cache/' + bv(n) + '.mp4' });
+    await Promise.all([saveOffline(off(1)), saveOffline(off(2))]);
+    assert.strictEqual((await loadOffline()).length, 2);
+    await Promise.all([saveLocalHistory({ bvid: bv(1) }), saveLocalHistory({ bvid: bv(2) })]);
+    assert.strictEqual((await loadLocalLibrary()).history.length, 2);
+    await Promise.all([rememberSearch('guest', 'a'), rememberSearch('guest', 'b')]);
+    assert.strictEqual((await recentSearches('guest')).length, 2);
+  });
+  await test('storage: 写入失败返回 false，页面不谎报已保存', async () => {
+    const { clearSearches } = await import('../src/services/library_extra.js');
+    const fs = fakeStore({});
+    assert.strictEqual(await store.setJson('k_ok', 1), true);
+    fs.failWrite.add('k_bad');
+    assert.strictEqual(await store.setJson('k_bad', 1), false);
+    assert.strictEqual((await store.updateJson('k_bad', () => 2)).ok, false);
+    fs.failWrite.add('bili_search_recent_guest');
+    assert.strictEqual(await clearSearches('guest'), false);
+    fs.failWrite.add('bvp_live');
+    const page = loadPage({
+      input: { open: async () => ({ confirmed: true, text: '10.0.0.1:2050' }) },
+      normalizeLive: store.normalizeLive, normalizeLiveAddr: store.normalizeLiveAddr, saveLive: store.saveLive, logWarn: () => {}
+    }, { netMode: 'guest', gen: 1, live: store.normalizeLive(null), checkLiveAddr: async () => {} });
+    await page.onLiveAddrEdit();
+    assert.ok(page.liveNote.indexOf('未能保存') >= 0, page.liveNote);
+  });
+  await test('history: 账号模式的云端列表不落盘，检查点/移除/退出只动本地历史', async () => {
+    const h = await import('../src/services/history.js');
+    const { loadLocalLibrary } = await import('../src/services/local_library.js');
+    const local = { version: 1, items: [{ bvid: bv(1), cid: 1, title: '本地' }, { bvid: bv(2), cid: 2, title: '本地2' }] };
+    const fs = fakeStore({ bili_history: local });
+    const localIds = () => fs.json('bili_history').items.map((x) => x.bvid);
+    const settle = () => store.setJson('k_settle', 0); // 等写入链排空
+    const page = loadPage({
+      saveHistory: h.saveHistory, patchLocalHistory: h.patchLocalHistory, removeLocalHistory: h.removeLocalHistory,
+      loadLocalLibrary, confirmationGate: () => ({ confirmed: true, pending: null }),
+      forgetAccount: async () => [], saveSession: async () => true, setJson: store.setJson, logWarn: () => {}
+    }, {
+      netMode: 'account', gen: 1, session: { login: { SESSDATA: 's', mid: 7 } }, library: { privateHistory: false, items: [] },
+      history: [{ bvid: bv(9), cid: 9, title: '云端' }, { bvid: bv(1), cid: 1, title: '云端同名' }],
+      play: { state: 'playing', positionMs: 30000, session: { bvid: bv(1), cid: 5, outWidth: 254 } },
+      applyIdentity: () => {}
+    });
+    page.checkpointPlayback();
+    await settle();
+    assert.deepStrictEqual(localIds(), [bv(1), bv(2)]);
+    assert.strictEqual(fs.json('bili_history').items[0].positionMs, 30000);
+    page.onRemoveHistory(bv(2));
+    await settle();
+    assert.deepStrictEqual(localIds(), [bv(1)]);
+    await page.onLogout();
+    assert.deepStrictEqual(page.history.map((x) => x.bvid), [bv(1)]);
+    await h.recordLocalHistory({ bvid: bv(3), title: '新', at: 5 });
+    assert.deepStrictEqual(localIds(), [bv(3), bv(1)]);
+  });
+  await test('migrate: 地址为空的直播设置视同缺失，已有地址的保留', async () => {
+    const { importLegacy } = await import('../src/services/migrate.js');
+    const read = async () => ({ ok: true, data: { bvp_live: JSON.stringify({ version: 2, addr: 'http://old' }) } });
+    let fs = fakeStore({ bvp_live: store.normalizeLive(null) });
+    const r = await importLegacy(read);
+    assert.deepStrictEqual(r.moved, ['bvp_live']);
+    assert.strictEqual(fs.json('bvp_live').addr, 'http://old');
+    fs = fakeStore({ bvp_live: { version: 2, addr: 'http://new' } });
+    assert.deepStrictEqual((await importLegacy(read)).kept, ['bvp_live']);
+    assert.strictEqual(fs.json('bvp_live').addr, 'http://new');
+  });
+  await test('稍后再看：访客移除后，改设置不会让条目复活', async () => {
+    const lib = await import('../src/services/library.js');
+    const local = await import('../src/services/local_library.js');
+    const item = { bvid: bv(1), title: 't' };
+    const fs = fakeStore({ bili_library: { version: 1, items: [item] }, bili_watchlater: [item] });
+    const page = loadPage({
+      toggleLocalLater: local.toggleLocalLater, saveLibrary: lib.saveLibrary, toggleWatchLater: lib.toggleWatchLater,
+      loadLocalLibrary: local.loadLocalLibrary, player: { setVolume: async () => ({ ok: true }) }
+    }, {
+      netMode: 'guest', mode: 'browse', gen: 1, library: await lib.loadLibrary(), watchLater: [item],
+      confirmAction: () => true, play: { session: { bvid: bv(1) } }
+    });
+    await page.onToggleWatchLater();
+    await page.onVolume(-10);
+    await store.setJson('k_settle', 0);
+    assert.deepStrictEqual((await local.loadLocalLibrary()).later, []);
+    assert.strictEqual(fs.json('bili_library').volume, 90);
+    // 浏览页“稍后看”按钮与“我的”页同步
+    await page.onQueue({ bvid: bv(2), title: 'q' });
+    assert.deepStrictEqual(page.watchLater.map((x) => x.bvid), [bv(2)]);
+    await page.onQueue({ bvid: bv(2), title: 'q' });
+    assert.deepStrictEqual((await local.loadLocalLibrary()).later, []);
+    for (let i = 10; i < 20; i++) await page.onQueue({ bvid: bv(i), title: 'q' });
+    await page.onQueue({ bvid: bv(30), title: 'q' });
+    assert.ok(page.libraryNote.indexOf('已满') >= 0, page.libraryNote);
+  });
+  await test('update: 镜像偏好接受 auto，安装包所选镜像优先', async () => {
+    const u = await import('../src/services/update.js');
+    fakeStore({});
+    await u.setPreferredMirror('auto');
+    assert.strictEqual(await u.getPreferredMirror(), 'auto');
+    const raw = 'https://github.com/a/b/p.amr';
+    assert.strictEqual(u.assetUrls(raw, 'ghproxy.net')[0], 'https://ghproxy.net/' + raw);
+    assert.strictEqual(u.assetUrls(raw, 'GitHub')[0], raw);
+    assert.strictEqual(u.assetUrls(raw, 'auto')[0], 'https://ghfast.top/' + raw);
+    assert.strictEqual(u.assetUrls(raw, 'ghproxy.net').length, u.UPDATE_MIRRORS.length);
+  });
+  await test('update: 检查更新与下载安装包排队使用唯一的原生下载槽位', async () => {
+    const u = await import('../src/services/update.js');
+    const playerMod = await import('../src/services/player.js');
+    fakeStore({});
+    // 假原生模块：同一时刻只允许一个下载
+    let busy = null, cancels = 0, rejected = 0;
+    const mod = {
+      startDownload: async (url, dest) => {
+        if (busy) { rejected++; return { ok: false, error: '已有下载在进行' }; }
+        busy = { url, dest, polls: 0 };
+        return { ok: true };
+      },
+      downloadStatus: async () => {
+        if (!busy) return { running: false, rc: -1, size: 0 };
+        if (++busy.polls < 2) return { running: true, size: 1 };
+        const dest = busy.dest;
+        busy = null;
+        return { running: false, rc: 0, size: 10, dest };
+      },
+      cancelDownload: async () => { cancels++; busy = null; },
+      readText: async () => ({ ok: true, text: JSON.stringify({ tag_name: 'v9.9.9', assets: [] }) })
+    };
+    // player.js 用 import('player') 取原生模块：挂一个解析钩子指向假实现
+    mod.open = () => {};
+    globalThis.__fakePlayer = mod;
+    require('module').register('data:text/javascript,' + encodeURIComponent(
+      "export async function resolve(s, c, n) { return s === 'player' ? { url: 'data:text/javascript,export default globalThis.__fakePlayer', format: 'module', shortCircuit: true } : n(s, c); }"));
+    playerMod.resetPlayerModuleCache();
+    try {
+      assert.strictEqual(await playerMod.getPlayerModule(), mod);
+      const [check, dl] = await Promise.all([u.fetchLatestRelease('GitHub'), u.downloadUpdate('https://x/a.amr', 10)]);
+      assert.strictEqual(check.tag, 'v9.9.9');
+      assert.strictEqual(dl.ok, true);
+      assert.strictEqual(rejected, 0);
+      assert.strictEqual(cancels, 0);
+    } finally {
+      playerMod.resetPlayerModuleCache();
+    }
+  });
+  await test('login: 扫码成功后用户已离开，客户端 Cookie 恢复当前身份', async () => {
+    fakeStore({});
+    let cookie = '';
+    const page = loadPage({
+      loadSession: store.loadSession, saveSession: store.saveSession, cookieFromSession,
+      parseNavProfile: (x) => x, API: { nav: '/nav' }, logWarn: () => {}
+    }, { netMode: 'guest', gen: 1, qr: {}, session: { buvid3: 'B3' } });
+    page.client = {
+      setCookie: (c) => { cookie = c; },
+      request: async () => { page.gen++; return { ok: false }; }
+    };
+    await page.onLoginSuccess({ cookies: { SESSDATA: 'secret' } }, 1);
+    assert.strictEqual(cookie, 'buvid3=B3');
+  });
+  await test('offline: 本地历史保存 positionMs，离线播放从断点续播', async () => {
+    const { offlineResult } = await import('../src/services/offline.js');
+    const { saveLocalHistory } = await import('../src/services/local_library.js');
+    const h = await import('../src/services/history.js');
+    fakeStore({});
+    await saveLocalHistory({ bvid: bv(1), durationMs: 120000 }, 42000);
+    const saved = (await h.loadHistory()).items[0];
+    assert.strictEqual(saved.positionMs, 42000);
+    const cached = { localPath: '/userdisk/penbili-cache/' + bv(1) + '.mp4', durationSec: 120 };
+    assert.strictEqual(offlineResult(Object.assign({}, saved, cached)).startMs, 42000);
+    assert.strictEqual(offlineResult(Object.assign({}, saved, cached, { positionMs: 119000 })).startMs, 0);
+  });
+  const navBody = (c) => JSON.stringify({ code: -101, data: { wbi_img: { img_url: 'https://x/' + c.repeat(32) + '.png', sub_url: 'https://x/' + c.repeat(32) + '.png' } } });
+  const reply = (obj) => ({ statusCode: 200, body: typeof obj === 'string' ? obj : JSON.stringify(obj) });
+
+  await test('client: WBI 密钥缓存并共享在途请求，-352/-403 换密钥只重试一次', async () => {
+    let navs = 0, calls = 0, clock = 1000;
+    let answers = [];
+    const c = createClient({
+      now: () => clock,
+      get: async (url) => {
+        if (url.indexOf('/nav') >= 0) { navs++; return reply(navBody('a')); }
+        if (url.indexOf('/spi') >= 0) return reply({ code: 0, data: { b_3: 'b' } });
+        calls++;
+        return reply(answers.shift() || { code: 0, data: {} });
+      }
+    });
+    await Promise.all([c.fetchWbiKeys(), c.fetchWbiKeys()]);
+    await c.signedRequest('/x/a', {});
+    assert.strictEqual(navs, 1);
+    clock += 600001;
+    await c.fetchWbiKeys();
+    assert.strictEqual(navs, 2);
+    answers = [{ code: -352 }];
+    calls = 0;
+    assert.strictEqual((await c.signedRequest('/x/a', {})).ok, true);
+    assert.deepStrictEqual([navs, calls], [3, 2]);
+    answers = [{ code: -403 }, { code: -403 }, { code: -403 }];
+    calls = 0;
+    assert.strictEqual((await c.signedRequest('/x/a', {})).code, -403);
+    assert.strictEqual(calls, 2);
+  });
+  await test('client: statusCode=0 带错误文本 → transport', async () => {
+    const c = createClient({ get: async () => ({ statusCode: 0, body: null, errorMessage: 'Resolving timed out' }) });
+    const a = await c.request('/x/a');
+    const b = await c.getText('https://x/s.json');
+    assert.deepStrictEqual([a.ok, a.stage, b.ok, b.stage], [false, 'transport', false, 'transport']);
+    assert.strictEqual(a.message, 'Resolving timed out');
+  });
+  await test('client: buvid 获取失败 30 秒后可重试', async () => {
+    let clock = 5000, spi = 0;
+    const c = createClient({
+      now: () => clock,
+      get: async () => {
+        spi++;
+        if (spi === 1) throw new Error('down');
+        return reply({ code: 0, data: { b_3: 'b3' } });
+      }
+    });
+    assert.strictEqual(await c.ensureBuvid(), false);
+    assert.strictEqual(await c.ensureBuvid(), false);
+    assert.strictEqual(spi, 1);
+    clock += 30001;
+    assert.ok(await c.ensureBuvid());
+    assert.strictEqual(spi, 2);
+  });
+  await test('client: playurl 只有 v_voucher 没有流 → -352', async () => {
+    let data = { v_voucher: 'v' };
+    const c = createClient({ get: async () => reply({ code: 0, data }) });
+    const r = await c.fetchPlayurl('a=1');
+    assert.deepStrictEqual([r.ok, r.stage, r.code], [false, 'api', -352]);
+    data = { v_voucher: 'v', durl: [] };
+    assert.strictEqual((await c.fetchPlayurl('a=1')).ok, true);
   });
 }
 

@@ -50,7 +50,7 @@ export function mirrorNames() {
 export async function getPreferredMirror() {
   const v = await getJson(MIRROR_KEY, null);
   const name = v && v.name;
-  if (name && UPDATE_MIRRORS.some((m) => m.name === name)) return name;
+  if (name && mirrorNames().indexOf(name) >= 0) return name;
   return DEFAULT_MIRROR;
 }
 
@@ -64,6 +64,29 @@ export function mirrorAssetUrl(url, mirrorName) {
   const m = UPDATE_MIRRORS.find((x) => x.name === mirrorName);
   if (!m || !m.prefix || !url) return url;
   return m.prefix + url;
+}
+
+// 安装包候选地址：所选镜像优先，其余按镜像表顺序，最后是原始地址
+export function assetUrls(url, preferred) {
+  const urls = [];
+  const push = (u) => { if (u && urls.indexOf(u) < 0) urls.push(u); };
+  if (UPDATE_MIRRORS.some((m) => m.name === preferred)) push(mirrorAssetUrl(url, preferred));
+  UPDATE_MIRRORS.forEach((m) => push(mirrorAssetUrl(url, m.name)));
+  push(url);
+  return urls;
+}
+
+// 原生下载只有一个全局槽位（startDownload/cancelDownload）：检查更新与下载安装包排队使用，
+// 且只取消自己发起的下载。
+let downloadSlot = Promise.resolve();
+function withDownloadSlot(task) {
+  const result = downloadSlot.then(() => task());
+  downloadSlot = result.catch(() => {});
+  return result;
+}
+
+async function cancelOwnDownload(mod) {
+  try { if (typeof mod.cancelDownload === 'function') await mod.cancelDownload(); } catch (e) {}
 }
 
 export function findReleaseAsset(release, suffix) {
@@ -166,6 +189,10 @@ export async function nativeDownload(url, dest, total, onProgress) {
   let mod = null;
   try { mod = await getPlayerModule(); } catch (e) { mod = null; }
   if (!mod || typeof mod.startDownload !== 'function' || typeof mod.downloadStatus !== 'function') return null;
+  return withDownloadSlot(() => runNativeDownload(mod, url, dest, total, onProgress));
+}
+
+async function runNativeDownload(mod, url, dest, total, onProgress) {
   let started = null;
   try { started = await mod.startDownload(url, dest); } catch (e) { started = null; }
   if (!started || !started.ok) return null;
@@ -193,7 +220,10 @@ export async function nativeDownload(url, dest, total, onProgress) {
         else finish({ ok: false, message: (sz > 0 && total && sz < total) ? '下载不完整' : ('下载失败（退出码 ' + o.rc + '）') });
       }).catch(() => {});
     }, 300);
-    guard = setTimeout(() => finish({ ok: false, message: '下载超时' }), 100000);
+    guard = setTimeout(() => {
+      if (done) return;
+      cancelOwnDownload(mod).then(() => finish({ ok: false, message: '下载超时' }));
+    }, 100000);
   });
 }
 
@@ -282,6 +312,10 @@ async function checkMirrorNative(m, timeoutMs) {
   let mod = null;
   try { mod = await getPlayerModule(); } catch (e) { mod = null; }
   if (!mod || typeof mod.startDownload !== 'function' || typeof mod.readText !== 'function' || typeof mod.downloadStatus !== 'function') return null;
+  return withDownloadSlot(() => runNativeCheck(mod, m, timeoutMs));
+}
+
+async function runNativeCheck(mod, m, timeoutMs) {
   const dest = '/tmp/pilipala-upd.json';
   let st = null;
   try { st = await mod.startDownload(String(m.api), dest); } catch (e) { st = null; }
@@ -301,11 +335,14 @@ async function checkMirrorNative(m, timeoutMs) {
         return null;
       }
       if (Date.now() - t0 > timeoutMs) {
-        try { if (typeof mod.cancelDownload === 'function') await mod.cancelDownload(); } catch (e) {}
+        await cancelOwnDownload(mod);
         return null;
       }
     }
-  } catch (e) { return null; }
+  } catch (e) {
+    await cancelOwnDownload(mod);
+    return null;
+  }
 }
 
 function checkMirrorFalcon(m, timeoutMs) {

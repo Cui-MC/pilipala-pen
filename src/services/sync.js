@@ -1,4 +1,4 @@
-import {getJson,setJson} from './storage.js';
+import {getJson,updateJson} from './storage.js';
 import {localItems} from './local_library.js';
 export async function syncLocalToCloud(client,cloud,login,local,isCurrent=()=>true){
   const id=String(login&& (login.mid||login.DedeUserID)||'');
@@ -17,7 +17,7 @@ export async function syncLocalToCloud(client,cloud,login,local,isCurrent=()=>tr
         r=cid?await cloud.heartbeat(Object.assign({},item,{cid}),Math.max(0,Number(item.progress)||Math.floor((Number(item.positionMs)||0)/1000))*1000):{ok:false};
       }
       if(!isCurrent()){result.ok=false;result.cancelled=true;return result;}
-      if(r&&r.ok){result[kind]++;done[kind]=Array.from(new Set((done[kind]||[]).concat(item.bvid)));await setJson(key,done);}
+      if(r&&r.ok){result[kind]++;done[kind]=Array.from(new Set((done[kind]||[]).concat(item.bvid)));await updateJson(key,v=>Object.assign({},v,{[kind]:Array.from(new Set(((v&&v[kind])||[]).concat(item.bvid)))}));}
       else{result.failed++;result.ok=false;}
     }
   }

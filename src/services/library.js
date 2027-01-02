@@ -1,5 +1,5 @@
 // 本地稍后再看与隐私偏好；不向 B 站同步，不依赖登录。
-import { getJson, setJson } from './storage.js';
+import { getJson, updateJson } from './storage.js';
 import { normalizeHistory } from './history.js';
 
 export const LIBRARY_KEY = 'bili_library';
@@ -39,6 +39,9 @@ export async function loadLibrary() {
   return normalizeLibrary(await getJson(LIBRARY_KEY, null));
 }
 
+// 只保存设置。稍后再看列表以存储为准（仅由 local_library.toggleLocalLater 改写），
+// 否则页面内存里的旧列表会把已移除的条目写回去。
 export function saveLibrary(library) {
-  return setJson(LIBRARY_KEY, normalizeLibrary(library));
+  const next = normalizeLibrary(library);
+  return updateJson(LIBRARY_KEY, (raw) => Object.assign(next, { items: raw && Array.isArray(raw.items) ? raw.items : [] }));
 }

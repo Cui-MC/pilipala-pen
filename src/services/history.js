@@ -1,5 +1,5 @@
 // 播放历史（本地 schema，version 化；给「我的」页用）
-import { KEYS, getJson, setJson } from './storage.js';
+import { KEYS, getJson, setJson, updateJson } from './storage.js';
 
 export const HISTORY_VERSION = 1;
 export const MAX_HISTORY = 10;
@@ -60,6 +60,31 @@ export async function loadHistory() {
 
 export function saveHistory(history) {
   return setJson(KEYS.history, normalizeHistory(history));
+}
+
+// 以下只对**本地**历史做串行读改写。页面上的列表在账号模式下是云端数据，
+// 绝不能整表回写到本地。change(本地条目) 返回新条目，返回 undefined 表示不写。
+function changeLocalHistory(change) {
+  return updateJson(KEYS.history, (raw) => {
+    const items = change(normalizeHistory(raw).items);
+    return items === undefined ? undefined : normalizeHistory({ version: HISTORY_VERSION, items: items });
+  });
+}
+
+// 记录一条播放：置顶、去重、封顶
+export function recordLocalHistory(entry) {
+  return changeLocalHistory((items) => pushHistory(items, entry, entry && entry.at).items);
+}
+
+// 只更新已有条目（进度检查点）
+export function patchLocalHistory(bvid, patch) {
+  return changeLocalHistory((items) => items.some((x) => x.bvid === bvid)
+    ? items.map((x) => (x.bvid === bvid ? Object.assign({}, x, patch) : x))
+    : undefined);
+}
+
+export function removeLocalHistory(bvid) {
+  return changeLocalHistory((items) => items.filter((x) => x.bvid !== bvid));
 }
 
 // 展示文案：同天 → HH:MM，昨天 → 昨天，更早 → MM-DD

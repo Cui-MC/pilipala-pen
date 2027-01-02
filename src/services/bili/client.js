@@ -19,6 +19,9 @@ export const DEFAULT_TIMEOUT = 15000;
 // nav 取 WBI 密钥的单独超时：响应约 1KB、正常 ~110ms；笔端 DNS 偶发 6s 超时
 // → 单趟给 7s（够宽松），配合短退避重试，避免一次抽风就判死。
 export const WBI_NAV_TIMEOUT = 7000;
+// WBI 密钥缓存时长；匿名指纹获取失败后的重试冷却
+export const WBI_CACHE_MS = 600000;
+export const BUVID_RETRY_MS = 30000;
 
 export function apiHeaders(cookie) {
   const h = {
@@ -147,10 +150,15 @@ export function createClient(opts) {
   // 匿名身份：空间/WBI 接口对无 buvid 的请求会 -352，首次需要时自动申请并缓存
   let cookieStr = '';
   let buvidSel = null;
-  let buvidTried = false;
+  let buvidPending = false;
+  let buvidFailedAt = null;
 
   // JSON 响应四段归一化（GET request 与 form POST postForm 共用同一语义）
   function normalizeJson(res, ro, ms) {
+    // statusCode=0 且带错误文本：请求没到服务器（DNS/超时等），不是响应内容问题
+    if (!res.statusCode && res.errorMessage) {
+      return fail('transport', { message: res.errorMessage, ms: ms });
+    }
     if (res.statusCode && (res.statusCode < 200 || res.statusCode >= 300)) {
       return fail('http', {
         status: res.statusCode,
@@ -269,7 +277,32 @@ export function createClient(opts) {
     return request(API.nav, null, ro);
   }
 
-  async function fetchWbiKeys() {
+  // 成功结果缓存 WBI_CACHE_MS；并发调用共享同一趟请求。force=true 跳过缓存（诊断压测用）
+  let wbiCache = null;
+  let wbiPending = null;
+  function fetchWbiKeys(force) {
+    if (!force && wbiCache && now() - wbiCache.at < WBI_CACHE_MS) return Promise.resolve(wbiCache.keys);
+    if (!wbiPending) {
+      wbiPending = loadWbiKeys().then((r) => {
+        wbiPending = null;
+        if (r.ok) wbiCache = { keys: r, at: now() };
+        return r;
+      }, (e) => {
+        wbiPending = null;
+        throw e;
+      });
+    }
+    return wbiPending;
+  }
+
+  // 传入 keys 时只丢弃这一份（避免并发失败者把刚换的新密钥又清掉）
+  function dropWbiKeys(keys) {
+    if (wbiCache && (!keys || wbiCache.keys === keys)) wbiCache = null;
+  }
+
+  const keyRejected = (r) => !r.ok && r.stage === 'api' && (r.code === -352 || r.code === -403);
+
+  async function loadWbiKeys() {
     let best = null;
     for (let i = 0; i < WBI_ATTEMPTS.length; i++) {
       const a = WBI_ATTEMPTS[i];
@@ -307,10 +340,14 @@ export function createClient(opts) {
       headers = apiHeaders(cookieStr);
       return true;
     }
-    if (buvidTried) return false;
-    buvidTried = true;
+    if (buvidPending || (buvidFailedAt !== null && now() - buvidFailedAt < BUVID_RETRY_MS)) return false;
+    buvidPending = true;
     const r = await fetchFinger();
-    if (!r.ok || !r.buvid3) return false;
+    buvidPending = false;
+    if (!r.ok || !r.buvid3) {
+      buvidFailedAt = now();
+      return false;
+    }
     buvidSel = { b3: r.buvid3, b4: r.buvid4 || '' };
     const extra = 'buvid3=' + buvidSel.b3 + (buvidSel.b4 ? '; buvid4=' + buvidSel.b4 : '');
     cookieStr = cookieStr ? extra + '; ' + cookieStr : extra;
@@ -347,21 +384,29 @@ export function createClient(opts) {
     } catch (e) {
       return fail('transport', { message: (e && e.message) || String(e), ms: now() - t0 });
     }
+    if (!res.statusCode && res.errorMessage) {
+      return fail('transport', { message: res.errorMessage, ms: now() - t0 });
+    }
     if (res.statusCode && (res.statusCode < 200 || res.statusCode >= 300)) {
       return fail('http', { status: res.statusCode, message: res.errorMessage || 'HTTP ' + res.statusCode, ms: now() - t0 });
     }
     return { ok: true, body: typeof res.body === 'string' ? res.body : '', httpStatus: res.statusCode, ms: now() - t0 };
   }
 
-  let signMemo = null;
   async function signedRequest(path, params, options) {
     await ensureBuvid();
-    if (!signMemo || Date.now() - signMemo.at > 300000) {
+    let rejected = null;
+    // -352/-403 可能是密钥过期：换新密钥重签，只重试一次
+    for (let attempt = 0; attempt < 2; attempt++) {
       const keys = await fetchWbiKeys();
-      if (!keys.ok) return keys;
-      signMemo = { key: deriveMixinKey(keys.imgKey, keys.subKey), at: Date.now() };
+      if (!keys.ok) return rejected || keys;
+      const key = deriveMixinKey(keys.imgKey, keys.subKey);
+      const r = await request(path, buildSignedQuery(params, key, Math.floor(Date.now()/1000)), options);
+      if (!keyRejected(r)) return r;
+      dropWbiKeys(keys);
+      rejected = r;
     }
-    return request(path, buildSignedQuery(params, signMemo.key, Math.floor(Date.now()/1000)), options);
+    return rejected;
   }
   // 稿件信息：权威 cid + 时长 + 标题 + **显示宽高**（dimension.rotate≠0 时宽高互换，
   // 与 ffmpeg autorotate 转正后的显示方向一致；缺失兑底 16:9）
@@ -417,7 +462,14 @@ export function createClient(opts) {
 
   // 取流：signedQuery 必须是 buildSignedQuery 的产物（字符串原样拼接）
   async function fetchPlayurl(signedQuery) {
-    return request(API.playurl, signedQuery, {});
+    let r = await request(API.playurl, signedQuery, {});
+    // 风控时 code=0 但只给 v_voucher、不给任何流 → 按 -352 处理
+    const d = r.ok && r.data;
+    if (d && d.v_voucher && !d.dash && !d.durl) {
+      r = fail('api', { code: -352, voucher: true, message: describeBiliCode(-352, true), ms: r.ms });
+    }
+    if (keyRejected(r)) dropWbiKeys();
+    return r;
   }
 
   return {

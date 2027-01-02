@@ -681,9 +681,9 @@ import { fetchAccountStats, fetchFavoriteFolders, fetchFavoriteVideos, fetchFavo
 import { fetchChapters } from '../../services/bili/playback.js';
 import { fetchArticle } from '../../services/bili/article.js';
 import { createClient, cookieFromSession, DEFAULT_UA, REFERER } from '../../services/bili/client.js';
-import { KEYS, getJson, setJson, loadSession, logWarn, loadLive, saveLive, normalizeLive, normalizeLiveAddr, LIVE_LIMITS } from '../../services/storage.js';
+import { KEYS, getJson, setJson, loadSession, logWarn, loadLiveAndUpgrade, saveLive, normalizeLive, normalizeLiveAddr, LIVE_LIMITS } from '../../services/storage.js';
 import { ensureLiveAddr } from '../../services/live.js';
-import { loadLibrary, saveLibrary, normalizeLibrary, toggleWatchLater } from '../../services/library.js';
+import { loadLibrary, saveLibrary, normalizeLibrary } from '../../services/library.js';
 import { loadLocalLibrary, saveLocalHistory, toggleLocalLater } from '../../services/local_library.js';
 import { syncLocalToCloud } from '../../services/sync.js';
 import { cloudAccount } from '../../services/cloud.js';
@@ -695,11 +695,11 @@ import { tripleVideo, likeVideo, coinVideo, fetchLikeState } from '../../service
 import { fetchVideoTags, fetchVideoOnline } from '../../services/bili/video.js';
 import { fetchVideoSubtitles, fetchSubtitleBody, pickSubtitle, subtitleAt } from '../../services/bili/subtitle.js';
 import { segmentCount, danmakuSegmentUrl } from '../../services/bili/danmaku.js';
-import { APP_VERSION, fetchLatestRelease, isNewer, mirrorNames, getPreferredMirror, setPreferredMirror, pickUpdateAsset, mirrorAssetUrl, downloadUpdate, installUpdate, bodyLines, UPDATE_MIRRORS } from '../../services/update.js';
+import { APP_VERSION, fetchLatestRelease, isNewer, mirrorNames, getPreferredMirror, setPreferredMirror, pickUpdateAsset, assetUrls, downloadUpdate, installUpdate, bodyLines } from '../../services/update.js';
 import { getMigrateState, migrateHint, importLegacy } from '../../services/migrate.js';
 import { fetchDynamicFeed } from '../../services/bili/dynamic.js';
 import { API, APP_UA } from '../../services/bili/piliplus_api.js';
-import { loadHistory, saveHistory, pushHistory, formatHistoryTime } from '../../services/history.js';
+import { loadHistory, saveHistory, pushHistory, formatHistoryTime, patchLocalHistory, recordLocalHistory, removeLocalHistory } from '../../services/history.js';
 import {
   parseGenerate,
   parsePoll,
@@ -1194,18 +1194,23 @@ export default {
     isQueued(item) {
       return !!item && this.library.items.some((x) => x.bvid === item.bvid);
     },
-    onQueue(item) {
-      const result = toggleWatchLater(this.library, item);
-      this.library = result.library;
+    // 本地列表以存储为准：队列按钮与（访客/离线）“我的”页共用同一份
+    applyLocalLater(items) {
+      this.library.items = items;
+      if (this.netMode !== 'account') this.watchLater = items;
+    },
+    async onQueue(item) {
+      const result = await toggleLocalLater(item, true);
+      if (result.ok) this.applyLocalLater(result.items);
       this.libraryNote = result.message;
       if (this.mode === 'browse') this.statusText = result.message;
-      saveLibrary(this.library);
     },
-    onQueuePlaying() {
+    async onQueuePlaying() {
       const s = this.play.session;
       if (!s || s.live || this.play.state === 'loading') return;
-      this.onQueue(Object.assign({}, s, { durationSec: Math.floor((s.durationMs || 0) / 1000) }));
-      this.play.note = this.libraryNote;
+      const gen = this.gen;
+      await this.onQueue(Object.assign({}, s, { durationSec: Math.floor((s.durationMs || 0) / 1000) }));
+      if (gen === this.gen) this.play.note = this.libraryNote;
     },
     onPrivateHistory() {
       this.library.privateHistory = !this.library.privateHistory;
@@ -1214,7 +1219,7 @@ export default {
     onRemoveHistory(bvid) {
       this.history = this.history.filter((x) => x.bvid !== bvid);
       this.historyClearArmed = false;
-      saveHistory({ version: 1, items: this.history });
+      removeLocalHistory(bvid);
     },
     onClearHistory() {
       if (!this.historyClearArmed) {
@@ -1246,11 +1251,11 @@ export default {
       this.migrateNote = migrateHint(this.migrateState);
       const localLib = await loadLocalLibrary();
       this.watchLater = localLib.later;
+      this.library.items = localLib.later;
       this.offlineItems = await loadOffline();
-      this.live = await loadLive();
-      // 回写一次：normalizeLive 可能做了 schema 迁移（如 v1→v2 把画质 480/360 纠正为匹配屏幕的 254），
-      // 落盘后存储即与内存一致，避免"设置里显示旧值"的错觉。
-      saveLive(this.live);
+      // normalizeLive 可能做了 schema 迁移（如 v1→v2 把画质 480/360 纠正为匹配屏幕的 254），
+      // 仅在读取成功且确有改动时回写：读取超时绝不能用默认值覆盖已有设置。
+      this.live = await loadLiveAndUpgrade();
       const sess = await loadSession();
       this.performanceMode=false; // CPU-frequency changes are deferred by user.
       this.session = sess;
@@ -1716,10 +1721,11 @@ export default {
         this.live = normalizeLive(
           Object.assign({}, this.live, { addr: addr, resolvedAddr: '', resolvedAt: 0 })
         );
-        saveLive(this.live);
+        const saved = await saveLive(this.live);
+        if (this.gen !== myGen) return;
         this.liveActiveAddr = '';
         this.liveTestText = '';
-        this.liveNote = addr ? '已保存：' + addr : '已清空服务器地址';
+        this.liveNote = !saved ? '未能保存，重启后会丢失，请重试' : addr ? '已保存：' + addr : '已清空服务器地址';
         logWarn('[live] addr saved len=' + addr.length);
         if (addr) this.checkLiveAddr(true).catch(() => {});
       } finally {
@@ -1796,7 +1802,7 @@ export default {
     },
     searchOwner(){const x=this.session&&this.session.login;return this.netMode==='account'&&x?String(x.mid||x.DedeUserID||'guest'):'guest';},
     async useRecentSearch(word){const gen=this.gen,owner=this.searchOwner();if(this.netMode==='offline'){this.statusText='离线模式禁止搜索';return;}this.keyword=word;this.searchResults={video:[],article:[],live:[]};this.searchPages={video:1,article:1,live:1};this.searchNoMoreMap={video:false,article:false,live:false};const recent=await rememberSearch(owner,word);if(gen!==this.gen||owner!==this.searchOwner()||this.netMode==='offline')return;this.searchRecent=recent;await this.selectTab('search');},
-    async clearRecentSearch(){const key=this.searchOwner();if(!this.confirmAction('clear-search:'+key))return;await clearSearches(key);const recent=await recentSearches(key);if(key!==this.searchOwner())return;this.searchRecent=recent;this.statusText='搜索记录已清空';},
+    async clearRecentSearch(){const key=this.searchOwner();if(!this.confirmAction('clear-search:'+key))return;const saved=await clearSearches(key);const recent=await recentSearches(key);if(key!==this.searchOwner())return;this.searchRecent=recent;this.statusText=saved?'搜索记录已清空':'清空未能保存，请重试';},
     favoriteOwner(){const x=this.session&&this.session.login;return x?String(x.mid||x.DedeUserID||''):'';},
     async openFavorites(){
       this.mineView='favorites';this.extraFolder=null;this.extraItems=[];this.extraFolders=[];this.extraMore=false;this.extraNote='';const epoch=++this.extraEpoch,gen=this.gen;
@@ -1865,7 +1871,7 @@ export default {
     cancelConfirmation(){this.pendingConfirm=null;this.confirmNote='';if(this.replyDraft)this.replyStatus='已取消发布';this.replyDraft=null;},
     async refreshCloud() {
       this.history=[];this.watchLater=[];
-      if(this.netMode!=='account'||!this.session||!this.session.login){const lib=await loadLocalLibrary();this.history=lib.history;this.watchLater=lib.later;this.cloudNote=this.netMode==='offline'?'离线模式 · 使用本地数据':'访客模式 · 本地稍后再看，不上报历史';return;}
+      if(this.netMode!=='account'||!this.session||!this.session.login){const lib=await loadLocalLibrary();this.history=lib.history;this.watchLater=this.library.items=lib.later;this.cloudNote=this.netMode==='offline'?'离线模式 · 使用本地数据':'访客模式 · 本地稍后再看，不上报历史';return;}
       const gen=this.gen, mid=String(this.session.login.DedeUserID||this.session.login.mid||'');
       this.cloudNote='正在读取账号数据…';
       const h=await this.cloud().history();const w=await this.cloud().later();
@@ -1901,7 +1907,7 @@ export default {
     async onToggleWatchLater() {
       const item=this.play.session;
       if(!item||!item.bvid)return;
-      if(this.netMode!=='account'){if(this.isWatchLater(item.bvid)&&!this.confirmAction('remove-local:'+item.bvid))return;this.watchLater=await toggleLocalLater(item);this.cacheNote='已更新本地稍后再看';return;}
+      if(this.netMode!=='account'){if(this.isWatchLater(item.bvid)&&!this.confirmAction('remove-local:'+item.bvid))return;const local=await toggleLocalLater(item);if(local.ok)this.applyLocalLater(local.items);this.cacheNote=local.ok?'已更新本地稍后再看':local.message;return;}
       const requestGen=this.gen;await this.refreshCloud();if(requestGen!==this.gen||this.netMode!=='account')return;
       const existing=this.watchLater.find(it=>it.bvid===item.bvid);
       if(existing&&!this.confirmAction('remove-later:'+item.bvid))return;
@@ -2082,10 +2088,10 @@ export default {
           },
           Date.now()
         ).items;
-        saveHistory({ version: 1, items: this.history });
+        recordLocalHistory(this.history[0]); // 只改本地历史：账号模式下 this.history 是云端列表，整表保存会覆盖本地并串到别的账号
       }
       this._cloudReport = { key: '', sec: -999, at: 0 };
-      if (this.netMode === 'offline' && !r.session.live) await saveLocalHistory(r.session, 0);
+      if (this.netMode === 'offline' && !r.session.live) await saveLocalHistory(r.session, r.session.startMs || 0);
       this.replyCtx = { oid: r.session.aid || 0, type: 1 };
       if(this.netMode!=='offline')this.loadReplies(r.session.aid || 0, 1); // 评论首屏（不阻塞播放；无 aid 内部直接返回）
       this.refreshLikeState(r.session, myGen).catch(() => {});
@@ -2387,11 +2393,10 @@ export default {
     checkpointPlayback() {
       const session = this.play.session;
       if (this.library.privateHistory || !session || session.live || this.play.state === 'loading' || !session.outWidth) return;
+      const patch = { cid: session.cid, positionMs: this.play.state === 'ended' ? 0 : Math.max(0, this.play.positionMs || 0) };
       const entry = this.history.filter((h) => h.bvid === session.bvid)[0];
-      if (!entry) return;
-      entry.cid = session.cid;
-      entry.positionMs = this.play.state === 'ended' ? 0 : Math.max(0, this.play.positionMs || 0);
-      saveHistory({ version: 1, items: this.history });
+      if (entry) Object.assign(entry, patch); // 页面列表（账号模式下是云端数据）只改内存
+      patchLocalHistory(session.bvid, patch);
     },
     async retryPlayback() {
       if (!this.retryItem || this.play.state === 'loading') return;
@@ -3294,7 +3299,7 @@ export default {
           loginVia: 'tv'
         })
       });
-      await saveSession(merged);
+      const saved = await saveSession(merged);
       if(myGen!==this.gen)return; // 归一化落盘（用户要求：保存登录信息）
       this.client.setCookie(cookieFromSession(await loadSession()));
       // Cookie 已变更 → 立即作废登录前的匿名推荐缓存（放在 nav 验证之前：
@@ -3302,7 +3307,7 @@ export default {
       this.rcmdItems = [];
       logWarn('[bili] rcmd cache invalidated (login state changed)');
       const prof = parseNavProfile(await this.client.request(API.nav));
-      if (myGen !== this.gen) return;
+      if (myGen !== this.gen) { this.applyIdentity(); return; } // 用户已离开：恢复当前模式的 Cookie
       if (prof.ok) {
         const withProfile = await loadSession();
         withProfile.login = Object.assign({}, withProfile.login, {
@@ -3326,7 +3331,7 @@ export default {
       await this.sleep(1200);
       if (myGen !== this.gen) return;
       this.mineView = 'accounts';
-      this.accountNote = '扫码登录成功';
+      this.accountNote = saved ? '扫码登录成功' : '扫码登录成功，但未能保存，重启后需重新登录';
     },
     onCancelQr() {
       this.gen++; // 轮询循环 guard 退出
@@ -3368,6 +3373,7 @@ export default {
       // 退出后推荐应回到匿名形态 → 同样作废缓存
       this.rcmdItems = [];
       logWarn('[bili] logout; rcmd cache invalidated');
+      await this.refreshCloud(); // 访客模式改显示本地记录
     },
     openAccounts(){ this.mineView='accounts'; this.accountNote=''; },
     async checkUpdate(){
@@ -3407,9 +3413,7 @@ export default {
       if(!r) return;
       const asset = pickUpdateAsset(r, this.wideScreen ? 960 : 800);
       if(!asset){ this.updStage = 'error'; this.updMessage = '该版本没有适配本机型的安装包'; this.updTip = ''; return; }
-      const urls = [];
-      UPDATE_MIRRORS.forEach((m) => { const u = mirrorAssetUrl(asset.url, m.name); if(u && urls.indexOf(u) < 0) urls.push(u); });
-      if(asset.url && urls.indexOf(asset.url) < 0) urls.push(asset.url);
+      const urls = assetUrls(asset.url, this.updateMirror);
       this.updStage = 'downloading'; this.updMessage = '正在下载 ' + r.tag + ' 安装包，请勿关闭应用…'; this.updTip = '';
       this.updLoaded = 0; this.updTotal = Number(asset.size) || 0;
       try{
@@ -3433,9 +3437,7 @@ export default {
       const r = this.updateInfo;
       const asset = pickUpdateAsset(r, this.wideScreen ? 960 : 800);
       if(!asset){ this.updateNote = '该版本没有适配本机型的安装包'; return; }
-      const urls = [];
-      UPDATE_MIRRORS.forEach((m) => { const u = mirrorAssetUrl(asset.url, m.name); if(u && urls.indexOf(u) < 0) urls.push(u); });
-      if(asset.url && urls.indexOf(asset.url) < 0) urls.push(asset.url);
+      const urls = assetUrls(asset.url, this.updateMirror);
       this.updateInstalling = true;
       this.updateNote = '下载 ' + r.tag + '…';
       try{
@@ -3568,14 +3570,14 @@ export default {
         if(p.state==='error'){ this.qr.state='error'; this.qr.message=p.message; return; }
         const sess=await loadSession();
         sess.login={ SESSDATA:p.cookies.SESSDATA, bili_jct:p.cookies.bili_jct||'', DedeUserID:p.cookies.DedeUserID||'', DedeUserID__ckMd5:p.cookies['DedeUserID__ckMd5']||'', expiresAt:Number(p.cookies.Expires)||0, mid:p.mid, uname:'', level:0, face:'', loggedAt:Date.now(), refreshToken:p.refreshToken, loginVia:'web' };
-        await saveSession(sess);
+        const saved=await saveSession(sess);
         this.session=await loadSession();
         this.netMode='account'; await setJson('bili_mode','account');
         this.applyIdentity();
         this.accounts=await rememberAccount(this.session);
         this.profileStatus='验证中…';
         await this.onRefreshProfile();
-        this.mineView='accounts'; this.qrMode='tv'; this.accountNote='网页扫码登录成功';
+        this.mineView='accounts'; this.qrMode='tv'; this.accountNote=saved?'网页扫码登录成功':'网页扫码登录成功，但未能保存，重启后需重新登录';
         logWarn('[bili] web qr login ok mid='+p.mid);
         return;
       }
@@ -3595,14 +3597,14 @@ export default {
         if(!SESSDATA){this.accountNote='未找到 SESSDATA，请粘贴完整 Cookie';return;}
         const sess=await loadSession();
         sess.login={ SESSDATA:SESSDATA, bili_jct:jct, DedeUserID:uid, DedeUserID__ckMd5:ckmd5, expiresAt:0, mid:Number(uid)||0, uname:'', level:0, face:'', loggedAt:Date.now() };
-        await saveSession(sess);
+        const saved=await saveSession(sess);
         this.session=await loadSession();
         this.netMode='account'; await setJson('bili_mode','account');
         this.applyIdentity();
         this.accounts=await rememberAccount(this.session);
         this.profileStatus='验证中…';
         await this.onRefreshProfile();
-        this.accountNote='Cookie 已导入';
+        this.accountNote=saved?'Cookie 已导入':'Cookie 已导入，但未能保存，重启后需重新导入';
         logWarn('[bili] cookie imported len='+SESSDATA.length);
       }catch(e){ this.accountNote='导入失败：'+((e&&e.message)||e); }
       finally{ this.imBusy=false; }
@@ -3685,7 +3687,7 @@ export default {
       let bad = 0;
       try {
         for (let i = 0; i < n; i++) {
-          const r = await this.client.fetchWbiKeys();
+          const r = await this.client.fetchWbiKeys(true);
           if (r.ok) {
             if (r.via === 'native') okNative++;
             else okJsapi++;

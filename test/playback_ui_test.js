@@ -19,6 +19,7 @@ async function main() {
     homeIcon: '', rankingIcon: '', classIcon: '', relationIcon: '', likeIcon: '', coinIcon: '', collectIcon: '',
     homeInkIcon: '', rankingInkIcon: '', classInkIcon: '', relationInkIcon: '', likeInkIcon: '', coinInkIcon: '', collectInkIcon: '',
     saveHistory: (h) => { saved.push(JSON.parse(JSON.stringify(h))); },
+    patchLocalHistory: (bvid, patch) => { saved.push({ items: [Object.assign({ bvid }, patch)] }); },
     saveLibrary: () => Promise.resolve(), logWarn: () => {},
     seekBy: () => new Promise((resolve) => { pendingSeek = resolve; }),
     readStatus: () => new Promise((resolve) => { pendingStatus = resolve; }),
