@@ -2294,7 +2294,7 @@ async function main() {
     const local = { version: 1, items: [{ bvid: bv(1), cid: 1, title: '本地' }, { bvid: bv(2), cid: 2, title: '本地2' }] };
     const fs = fakeStore({ bili_history: local });
     const localIds = () => fs.json('bili_history').items.map((x) => x.bvid);
-    const settle = () => store.updateJson('k_settle', () => undefined);
+    const settle = () => store.setJson('k_settle', 0); // 等写入链排空
     const page = loadPage({
       saveHistory: h.saveHistory, patchLocalHistory: h.patchLocalHistory, removeLocalHistory: h.removeLocalHistory,
       loadLocalLibrary, confirmationGate: () => ({ confirmed: true, pending: null }),
@@ -2342,7 +2342,7 @@ async function main() {
     });
     await page.onToggleWatchLater();
     await page.onVolume(-10);
-    await store.updateJson('k_settle', () => undefined);
+    await store.setJson('k_settle', 0);
     assert.deepStrictEqual((await local.loadLocalLibrary()).later, []);
     assert.strictEqual(fs.json('bili_library').volume, 90);
     // 浏览页“稍后看”按钮与“我的”页同步
