@@ -75,8 +75,9 @@
         <!-- 播放时间与触摸进度条 -->
         <text class="bar-time" :class="theme==='light' ? 'l-bar-time' : ''">{{ timeText }}</text>
         <div v-if="!play.session.live && play.session.durationMs > 0" class="progress-track" @touchmove="onProgressMove($event)" @touchend="onProgressEnd" @touchcancel="progressDrag = null">
-          <div v-for="i in progressSteps" :key="'progress' + i" :class="(progressRatio * 20 > i ? 'progress-cell progress-cell-on' : 'progress-cell') + (theme==='light' ? (progressRatio * 20 > i ? ' l-progress-cell l-progress-cell-on' : ' l-progress-cell') : '')"
-            @touchstart="onProgressStart($event, i)" @click="onProgressClick(i)"></div>
+          <div v-for="i in progressSteps" :key="'progress' + i" class="progress-hit" @touchstart="onProgressStart($event, i)" @click="onProgressClick(i)">
+            <div :class="(progressRatio * 20 > i ? 'progress-cell progress-cell-on' : 'progress-cell') + (theme==='light' ? (progressRatio * 20 > i ? ' l-progress-cell l-progress-cell-on' : ' l-progress-cell') : '')"></div>
+          </div>
         </div>
         <div class="dm-cc-row bar-dm-cc">
           <div class="dm-cc-btn" :class="dm.enabled ? (theme==='light' ? 'dm-cc-on l-dm-cc-on' : 'dm-cc-on') : (theme==='light' ? 'l-dm-cc-btn' : '')" @click="onToggleDanmaku"><text class="dm-cc-text" :class="dm.enabled ? (theme==='light' ? 'dm-cc-text-on l-dm-cc-text-on' : 'dm-cc-text-on') : (theme==='light' ? 'l-dm-cc-text' : '')">弹幕 {{ dm.enabled ? '开' : '关' }}</text></div>

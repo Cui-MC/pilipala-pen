@@ -1413,7 +1413,9 @@
 /* 播放控制：进度条更细 */
 .ctrl { height: 34px; border-radius: 8px; }
 .bar-time { font-size: 17px; }
-.progress-track { height: 16px; }
+.progress-track { height: 26px; }
+/* 触摸区比看得见的进度条高：原来只有几像素，手指很难点中 */
+.progress-hit { width: 7px; height: 26px; justify-content: center; }
 .progress-cell { height: 8px; border-radius: 4px; }
 .bar-state { margin-top: 4px; }
 

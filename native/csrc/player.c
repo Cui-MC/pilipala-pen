@@ -2621,6 +2621,9 @@ static JSValue js_status(JSContext *ctx, JSValueConst this_val, int argc, JSValu
         double bytes_per_ms = ((double)(s->audio_rate > 0 ? s->audio_rate : 44100)) * 4.0 / 1000.0;
         long long content = s->video_base_ms + (long long)((double)s->frames * 1000.0 / (double)s->fps);
         long long apos = s->audio_base_ms + audio_anchor_ms(s);
+#ifdef PENBILI_DRM_BACKEND
+        apos -= (long long)s->clk_lead;
+#endif
         mk_int(ctx, "avDriftMs", (long)(apos - content), res);
         mk_int(ctx, "audioBufMs", (long)(((double)(s->pipe_cap_bytes + s->alsa_buf_bytes)) / bytes_per_ms), res);
         mk_int(ctx, "videoPipeKb", (long)(g_vpipe_bytes / 1024), res); /* v2.9.3 诊断：视频 pipe 实际 KB */

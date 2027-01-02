@@ -360,8 +360,9 @@ static void dm_blit(DmItem *it, const struct dm_surface *f, int x0, int y0) {
         unsigned char *p = f->base + (ptrdiff_t)(x0 + xa) * f->dx + (ptrdiff_t)(y0 + y) * f->dy;
         for (int x = xa; x < xb; x++, p += f->dx) {
             if (!stroke[x]) continue; /* 描边是字形的膨胀，必然包含字形本身 */
+            /* 先描边后填字：小字号笔画的覆盖率多在 200 以下，反过来画会把字本身涂黑 */
+            if (mask[x] < 255) blend_px(p, 0, 0, 0, 170);
             if (mask[x]) blend_px(p, cr, cg, cb, mask[x]);
-            if (mask[x] < 200) blend_px(p, 0, 0, 0, 170);
         }
     }
 }

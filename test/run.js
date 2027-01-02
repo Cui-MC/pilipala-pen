@@ -146,6 +146,9 @@ async function main() {
     assert.strictEqual(touchX({ touches: [{ clientX: 0 }] }), 0);
     assert.strictEqual(touchX({ changedTouches: [{ pageX: 45 }] }), 45);
     assert.strictEqual(touchX({}), null);
+    // X7 真机触点：pageX 随监听元素变化，拖 50px 必须按 50px 算
+    const from = touchX({ touches: [{ pageX: 3, screenX: 60 }] }), to = touchX({ touches: [{ pageX: 102, screenX: 110 }] });
+    assert.ok(Math.abs(draggedRatio(0.375, from, to, 140) - (0.375 + 50 / 140)) < 1e-9);
     assert.strictEqual(draggedRatio(0.5, 20, 90, 140), 1);
     assert.strictEqual(draggedRatio(0.5, 20, -100, 140), 0);
     assert.strictEqual(draggedRatio(0.5, null, 70, 140), 0.5);
