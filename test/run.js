@@ -2354,6 +2354,56 @@ async function main() {
     await page.onQueue({ bvid: bv(30), title: 'q' });
     assert.ok(page.libraryNote.indexOf('已满') >= 0, page.libraryNote);
   });
+  await test('update: 镜像偏好接受 auto，安装包所选镜像优先', async () => {
+    const u = await import('../src/services/update.js');
+    fakeStore({});
+    await u.setPreferredMirror('auto');
+    assert.strictEqual(await u.getPreferredMirror(), 'auto');
+    const raw = 'https://github.com/a/b/p.amr';
+    assert.strictEqual(u.assetUrls(raw, 'ghproxy.net')[0], 'https://ghproxy.net/' + raw);
+    assert.strictEqual(u.assetUrls(raw, 'GitHub')[0], raw);
+    assert.strictEqual(u.assetUrls(raw, 'auto')[0], 'https://ghfast.top/' + raw);
+    assert.strictEqual(u.assetUrls(raw, 'ghproxy.net').length, u.UPDATE_MIRRORS.length);
+  });
+  await test('update: 检查更新与下载安装包排队使用唯一的原生下载槽位', async () => {
+    const u = await import('../src/services/update.js');
+    const playerMod = await import('../src/services/player.js');
+    fakeStore({});
+    // 假原生模块：同一时刻只允许一个下载
+    let busy = null, cancels = 0, rejected = 0;
+    const mod = {
+      startDownload: async (url, dest) => {
+        if (busy) { rejected++; return { ok: false, error: '已有下载在进行' }; }
+        busy = { url, dest, polls: 0 };
+        return { ok: true };
+      },
+      downloadStatus: async () => {
+        if (!busy) return { running: false, rc: -1, size: 0 };
+        if (++busy.polls < 2) return { running: true, size: 1 };
+        const dest = busy.dest;
+        busy = null;
+        return { running: false, rc: 0, size: 10, dest };
+      },
+      cancelDownload: async () => { cancels++; busy = null; },
+      readText: async () => ({ ok: true, text: JSON.stringify({ tag_name: 'v9.9.9', assets: [] }) })
+    };
+    // player.js 用 import('player') 取原生模块：挂一个解析钩子指向假实现
+    mod.open = () => {};
+    globalThis.__fakePlayer = mod;
+    require('module').register('data:text/javascript,' + encodeURIComponent(
+      "export async function resolve(s, c, n) { return s === 'player' ? { url: 'data:text/javascript,export default globalThis.__fakePlayer', format: 'module', shortCircuit: true } : n(s, c); }"));
+    playerMod.resetPlayerModuleCache();
+    try {
+      assert.strictEqual(await playerMod.getPlayerModule(), mod);
+      const [check, dl] = await Promise.all([u.fetchLatestRelease('GitHub'), u.downloadUpdate('https://x/a.amr', 10)]);
+      assert.strictEqual(check.tag, 'v9.9.9');
+      assert.strictEqual(dl.ok, true);
+      assert.strictEqual(rejected, 0);
+      assert.strictEqual(cancels, 0);
+    } finally {
+      playerMod.resetPlayerModuleCache();
+    }
+  });
 }
 
 main().then(
