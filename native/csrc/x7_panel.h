@@ -1,28 +1,33 @@
 #ifndef PEN_X7_PANEL_H
 #define PEN_X7_PANEL_H
-
 #include <stddef.h>
 #include <stdint.h>
 
-/* X7 960x266, rotated 270 degrees, physical strip starts at column 107.
- * The player sidebar has a uniform gutter at logical x=210..242.
- * Compare colors within each column so the theme need not be known.
- * If video overlaps a probe, it cannot serve as a UI reference. */
-static int pen_panel_visible(const unsigned char *pixels, uint32_t pitch,
-                             int video_y, int video_h) {
-    int votes = 0;
-    for (int x = 210; x <= 242; x += 16) {
-        int row = 959 - x;
-        if (row >= video_y && row < video_y + video_h) return 0;
-        const volatile uint32_t *p =
-            (const volatile uint32_t *)(pixels + (size_t)row * pitch) + 107;
-        uint32_t top = p[3] & 0xffffff;
-        if (top != (p[56] & 0xffffff) || top != (p[124] & 0xffffff) ||
-            top != (p[216] & 0xffffff)) {
-            ++votes;
-        }
-    }
-    return votes >= 2;
+/* Physical columns [107,373) run from logical top to bottom. The panel
+ * slides over a flat gutter in the player. Find the start of the exposed
+ * suffix, rather than suppressing the whole video for a partial panel. */
+static int pen_edge(const volatile uint32_t *p) {
+    const uint32_t mask = 0xffffff;
+    uint32_t bg = p[265] & mask;
+    if ((p[0] & mask) == bg && (p[132] & mask) == bg &&
+        (p[248] & mask) == bg) return 0;
+    int i = 264;
+    while (i >= 0 && (p[i] & mask) == bg) --i;
+    /* Fully open panel has a small black strip under the controls. */
+    return i >= 252 ? 266 : i + 1;
 }
 
+static int pen_visible_start(const unsigned char *pixels, uint32_t pitch,
+                             int video_y, int video_h) {
+    int edge[3];
+    for (int i = 0; i < 3; i++) {
+        int row = 959 - (210 + i * 16);
+        if (row >= video_y && row < video_y + video_h) return 107;
+        edge[i] = pen_edge((const volatile uint32_t *)
+                          (pixels + (size_t)row * pitch) + 107);
+    }
+    int a = edge[0], b = edge[1], c = edge[2];
+    int lo = a < b ? a : b, hi = a > b ? a : b;
+    return 107 + (c < lo ? lo : c > hi ? hi : c);
+}
 #endif

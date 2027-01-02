@@ -401,7 +401,7 @@ struct session {
     double clock_raw_at;
     long writer_bytes; /* writer 实际写出量 = 真实播放时钟（拆进程后音画同步的锚） */
     int audio_alive;   /* 音频产出存活（音频进程死后=0 → 视频转墙钟节拍降级） */
-    volatile int render_paused; /* 暂停 fb 输出（评论面板/系统UI覆盖时交出显示权；解码与音频照常） */
+    _Atomic int render_paused; /* 暂停 fb 输出（评论面板/系统UI覆盖时交出显示权；解码与音频照常） */
     volatile int video_first_frame; /* A/V 起播门（v1.7.1）：视频首帧已产出 → writer 放行开写 */
     volatile int gate_passed;    /* 门等待已结束（正常开/15s超时放行都置1）→ gateActive=!passed */
     double last_blit_at;        /* 最近一帧产出的墙钟秒（巡检基准 → status.videoStallMs） */
@@ -1839,6 +1839,9 @@ static void stop_children(struct session *s) {
         pthread_join(s->vth, NULL);
         s->vth_started = 0;
     }
+#ifdef PENBILI_DRM_BACKEND
+    pen_stop_refresh();
+#endif
     if (s->ath_started) {
         pthread_join(s->ath, NULL);
         s->ath_started = 0;
@@ -2212,6 +2215,9 @@ static JSValue js_open(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
     }
     s->audio_rate = 0; /* 新会话：开播时重新探测蓝牙/采样率（seek 重启走 session_start 复用） */
     s->render_paused = 0;
+#ifdef PENBILI_DRM_BACKEND
+    pen_suspend(0);
+#endif
     s->out_w = w;
     s->out_h = h;
     s->rect_x = x;
@@ -2281,6 +2287,9 @@ static JSValue js_pauseRender(JSContext *ctx, JSValueConst this_val, int argc, J
     (void)argc;
     (void)argv;
     g_s.render_paused = 1;
+#ifdef PENBILI_DRM_BACKEND
+    pen_suspend(1);
+#endif
     return JS_UNDEFINED;
 }
 
@@ -2290,6 +2299,9 @@ static JSValue js_resumeRender(JSContext *ctx, JSValueConst this_val, int argc, 
     (void)argc;
     (void)argv;
     g_s.render_paused = 0;
+#ifdef PENBILI_DRM_BACKEND
+    pen_suspend(0);
+#endif
     return JS_UNDEFINED;
 }
 
@@ -2478,7 +2490,17 @@ static JSValue js_redraw(JSContext *ctx, JSValueConst this_val, int argc, JSValu
     (void)argv;
     pthread_mutex_lock(&s->mu);
     if (s->frame && s->frame_valid) {
+#ifdef PENBILI_DRM_BACKEND
+        /* s->frame may already contain a partial read of the next frame. */
+        pthread_mutex_lock(&pen_mu);
+        if (pen_valid && !pen_suspended) {
+            pen_present(1);
+            ok = 1;
+        }
+        pthread_mutex_unlock(&pen_mu);
+#else
         ok = blit_session_frame(s, s->frame) == 0;
+#endif
     }
     mk_bool(ctx, "ok", ok, res);
     mk_bool(ctx, "frameValid", s->frame_valid, res);
