@@ -155,13 +155,28 @@ static void pen_stop_refresh(void) {
     pen_capacity = 0;
 }
 
-static int fb_blit(const unsigned char *frame, int x, int y, int w, int h) {
+/* 等下一次垂直同步，让每帧恰好占整数个刷新周期。本机内核 HZ=300 且没有高精度定时器，
+ * usleep 粒度约 3.3ms，靠定时器对不齐 60Hz。返回 -1 = 不可用（熄屏等），由调用方改用定时器。 */
+union pen_vblank {
+    struct { uint32_t type, sequence; unsigned long signal; } request;
+    struct { uint32_t type, sequence; long sec, usec; } reply;
+};
+static uint32_t pen_vblank_seq; /* 最近一次得到的刷新计数（诊断用） */
+static int pen_vblank_query(uint32_t ahead) {
+    union pen_vblank v = { .request = { 1 /* RELATIVE */, ahead, 0 } };
+    if (pen_drm_fd < 0 || ioctl(pen_drm_fd, _IOWR('d', 0x3a, union pen_vblank), &v) != 0) return -1;
+    pen_vblank_seq = v.reply.sequence;
+    return 0;
+}
+static int pen_wait_vblank(void) { return pen_vblank_query(1); }
+
+/* dm_pos >= 0：在私有副本上直接叠加该时刻的弹幕（物理竖屏方向，无需整帧旋转） */
+static int pen_blit(const unsigned char *frame, int x, int y, int w, int h, long dm_pos) {
     x += 113;
     y += 80;
     if (!frame || !pen_nmaps || w <= 0 || h <= 0 || x < 107 || x+w > 373 || y < 0 || y+h > 960) return -1;
     size_t bytes = (size_t)w * h * 4;
     pthread_mutex_lock(&pen_mu);
-    if (pen_suspended) { pthread_mutex_unlock(&pen_mu); return 0; }
     if (bytes > pen_capacity) {
         unsigned char *next = realloc(pen_cache, bytes);
         if (!next) { pthread_mutex_unlock(&pen_mu); return -1; }
@@ -169,12 +184,17 @@ static int fb_blit(const unsigned char *frame, int x, int y, int w, int h) {
         pen_capacity = bytes;
     }
     memcpy(pen_cache, frame, bytes);
+    if (dm_pos >= 0) dm_overlay_portrait(pen_cache, w, h, dm_pos);
     pen_x = x; pen_y = y; pen_w = w; pen_h = h;
     pen_valid = 1;
-    pen_present(1);
+    /* 面板打开期间只更新私有副本：关闭面板后立刻显示当前画面，而不是打开前的旧画面 */
+    if (!pen_suspended) pen_present(1);
     if (!pen_running)
         pen_running = pthread_create(&pen_thread, NULL, pen_refresh, NULL) == 0;
     pthread_mutex_unlock(&pen_mu);
     return 0;
+}
+static int fb_blit(const unsigned char *frame, int x, int y, int w, int h) {
+    return pen_blit(frame, x, y, w, h, -1);
 }
 static int fb_current_buffer(void) {return 0;}

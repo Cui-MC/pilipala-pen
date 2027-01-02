@@ -111,11 +111,11 @@ function call(fnName, args) {
 export function buildOpenArgs(opts) {
   const o = opts || {};
   const rect = o.rect || { x: 0, y: 0, width: 0, height: 0 };
-  return [
+  const args = [
     o.input,
     Math.max(0, Math.round(o.startMs || 0)),
     Math.max(0, Math.round(o.durationMs || 0)),
-    30,
+    o.hwCodec ? 60 : 30, // 硬解按屏幕刷新率输出：60 帧片源完整呈现，30 帧片源的弹幕也按 60 帧滚动
     o.audio === false ? 0 : 1,
     o.transpose === 2 ? 2 : 1,
     Math.round(rect.x),
@@ -127,6 +127,8 @@ export function buildOpenArgs(opts) {
     typeof o.referer === 'string' ? o.referer : '',
     typeof o.input2 === 'string' ? o.input2 : ''
   ];
+  if (o.hwCodec) args.push(o.hwCodec); // 'avc' | 'hevc' = 硬件解码（X7）
+  return args;
 }
 
 // opts: { input, input2, startMs, durationMs, fps, audio, transpose, rect, audioDevice, userAgent, referer }
@@ -212,6 +214,12 @@ export async function setZoom(value) {
   if (!isFinite(value) || value < 50 || value > 200) return fail('PLAYER_BAD_ZOOM', '缩放范围为 50~200');
   await getPlayerModule();
   return call('setZoom', [Math.round(value)]);
+}
+
+// 追加一个弹幕分段（seg.so 原始 ArrayBuffer），由原生层解析、合并、排序
+export async function addDanmakuSegment(buf) {
+  await getPlayerModule();
+  return call('addDanmakuSegment', [buf]);
 }
 
 // 弹幕（native 层烧录）：文本时间线每行 "timeMs\tmode\tcolor\tfontSize\ttext"

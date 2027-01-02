@@ -479,6 +479,7 @@
           <text v-if="playbackMetrics" class="mine-notice" :class="theme==='light' ? 'l-mine-notice' : ''">{{ playbackMetrics }}</text>
           <div class="mine-row" @click="onZoomCycle" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">画面缩放</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ library.zoom }}% · 点击切换</text></div>
           <text class="mine-notice" :class="theme==='light' ? 'l-mine-notice' : ''">缩放仅作用于视频区域；100% 为默认，放大会居中裁切</text>
+          <div v-if="play.session.hw" class="mine-row" @click="onToggleHfr" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">高帧率（更流畅，更费流量）</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ hfr ? '开' : '关' }} · 当前片源 {{ Math.round(play.session.sourceFps) }} 帧</text></div>
           <div v-if="!play.session.live" class="mine-row" @click="onQueuePlaying" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">{{ isQueued(play.session) ? '移出本地稍后再看' : '加入本地稍后再看' }}</text></div>
           <div v-if="!play.session.live" class="mine-row" @click="openFavoritePicker" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')"><text class="mine-label" :class="theme==='light' ? 'l-mine-label' : ''">收藏到 B 站收藏夹</text><text class="mine-value" :class="theme==='light' ? 'l-mine-value' : ''">{{ profile ? '选择收藏夹 ›' : '请先登录' }}</text></div>
         <div v-for="p in play.session.pages" :key="'page' + p.cid" class="mine-row" @click="onSelectPage(p)" :class="(theme==='light' ? 'l-mine-row' : '') + (wideScreen ? ' wide-mine-row' : '')">
@@ -693,7 +694,7 @@ import { favoriteFolders, favoriteVideos, relatedVideos, recentSearches, remembe
 import { tripleVideo, likeVideo, coinVideo, fetchLikeState } from '../../services/bili/social.js';
 import { fetchVideoTags, fetchVideoOnline } from '../../services/bili/video.js';
 import { fetchVideoSubtitles, fetchSubtitleBody, pickSubtitle, subtitleAt } from '../../services/bili/subtitle.js';
-import { fetchDanmakuSegments, buildDanmakuText } from '../../services/bili/danmaku.js';
+import { segmentCount, danmakuSegmentUrl } from '../../services/bili/danmaku.js';
 import { APP_VERSION, fetchLatestRelease, isNewer, mirrorNames, getPreferredMirror, setPreferredMirror, pickUpdateAsset, mirrorAssetUrl, downloadUpdate, installUpdate, bodyLines, UPDATE_MIRRORS } from '../../services/update.js';
 import { getMigrateState, migrateHint, importLegacy } from '../../services/migrate.js';
 import { fetchDynamicFeed } from '../../services/bili/dynamic.js';
@@ -848,6 +849,7 @@ export default {
       seekEpoch: 0,
       retryItem: null,
       playbackMetrics: '',
+      hfr: true, // 高帧率：片源有 50/60 帧时优先选用（更流畅，也更费流量）
       accountStats: null,
       accountNote: '',
       favoriteFolders: [],
@@ -1233,6 +1235,7 @@ export default {
       this.theme = await getJson('bili_theme', 'dark');
       logWarn('[bili] theme loaded=' + this.theme);
       const pp = await getJson(KEYS.player, null);
+      if (pp && pp.hfr === false) this.hfr = false;
       if (pp && typeof pp === 'object') {
         if (pp.dmOn === false) this.dm.enabled = false;
         if (pp.ccOn === false) this.cc.enabled = false;
@@ -1926,7 +1929,9 @@ export default {
           if(!st.done&&d.status==='done')await removeOffline(d.bvid);
           if(st.done&&d.status!=='done')await saveOffline(Object.assign({},downloadMeta(tasks[i]),{localPath:st.path}));
         }
-        this.downloadTasks=tasks;await saveDownloads(tasks);this.offlineItems=await loadOffline();
+        const changed=tasks.length!==this._savedTasks||tasks.some((t,i)=>t.status!==(this.downloadTasks[i]||{}).status);
+        this.downloadTasks=tasks;
+        if(changed||!this.offlineItems.length){await saveDownloads(tasks);this._savedTasks=tasks.length;this.offlineItems=await loadOffline();} // 进度每秒变，只在状态变化时写存储
         if(tasks.some(x=>x.status==='running')){
           if(!this._downloadTimer){this._downloadTimer=setInterval(()=>this.refreshDownloads().catch(()=>{}),1000);this._intervals.add(this._downloadTimer);}
         }else if(this._downloadTimer){clearInterval(this._downloadTimer);this._intervals.delete(this._downloadTimer);this._downloadTimer=0;}
@@ -1975,14 +1980,13 @@ export default {
       this.checkpointPlayback();
       this._playEpoch = (this._playEpoch || 0) + 1;
       const myEpoch = this._playEpoch;
+      let cloudProgress = null;
+      this._nextItem = null;
       // 在线观看：先取云端上次进度（含分P cid），再回退本地历史
       if (this.netMode === 'account' && item.kind !== 'live' && item.source !== 'history' && item.source !== 'page' && item.source !== 'retry') {
         try {
-          const cp = await this.cloud().progress(item.bvid);
-          if (this._playEpoch !== myEpoch) return;
-          if (cp && cp.ok && cp.found && cp.cid > 0) {
-            item = Object.assign({}, item, cp.progress > 0 ? { cid: cp.cid, positionMs: cp.progress * 1000 } : { cid: cp.cid });
-          }
+          // 与取流并行，最多等 1.5 秒：旧实现先等它返回（最长 15 秒）才切到播放页，期间没有任何反馈
+          cloudProgress = Promise.race([this.cloud().progress(item.bvid).catch(() => null), this.sleep(1500).then(() => null)]);
         } catch (e) {}
       }
       const previous = !this.library.privateHistory && item.positionMs === undefined ? this.history.filter((h) => h.bvid === item.bvid)[0] : null;
@@ -2028,9 +2032,16 @@ export default {
         frames: 0,
         note: ''
       };
+      // 上一个视频的字幕、简介、提示不带到下一个
+      this.cc.text = '';this.cc.body = [];this.introText = '';this.introExpanded = false;this.socialNote = '';this.playbackMetrics = '';
+      if (item.kind === 'live') this.dm = { enabled: this.dm.enabled !== false, state: 'idle', note: '', count: 0 };
+      this._dmLoad = null;
       const ctx = this.makeCtx(myGen);
+      ctx.progress = cloudProgress;
       await closeSession(ctx); // 幂等：防止 PLAYER_ALREADY_RUNNING
       if (this.gen !== myGen) return;
+      ctx.hw = await this.hwChoice(item);
+      ctx.avoidHost = (host) => Date.now() - ((this._badHosts || {})[host] || 0) < 600000;
       await player.blank(); // 首帧前不残留旧列表
       await player.setVolume(this.library.volume);
       await player.setZoom(this.library.zoom);
@@ -2055,6 +2066,7 @@ export default {
       this._checkpointAt = Date.now();
       this.play.state = 'playing';
       this.play.note = '';
+      if (this.commentsOpen || this.chaptersOpen) player.pauseRender().catch(() => {}); // 加载时打开了面板：open() 会恢复渲染，需重新让出屏幕
       if (!this.library.privateHistory && !r.session.live) {
         this.history = pushHistory(
           this.history,
@@ -2077,6 +2089,7 @@ export default {
       this.replyCtx = { oid: r.session.aid || 0, type: 1 };
       if(this.netMode!=='offline')this.loadReplies(r.session.aid || 0, 1); // 评论首屏（不阻塞播放；无 aid 内部直接返回）
       this.refreshLikeState(r.session, myGen).catch(() => {});
+      this._openedAt = Date.now();
       this.startPoll(myGen);
       this.cc = { enabled: this.cc ? this.cc.enabled !== false : true, state: 'idle', note: '', lang: '', body: [], text: '', items: [], pickKey: (this.cc && this.cc.pickKey) || '' };
       this.ccPicker = false;
@@ -2113,7 +2126,7 @@ export default {
         const r = await fetchSubtitleBody(this.client, item.url);
         if (this.gen !== myGen) return;
         if (!r.ok) { this.cc.state = 'none'; this.cc.note = '字幕加载失败'; return; }
-        this.cc.body = r.body || [];
+        this.cc.body = Object.freeze(r.body || []); // 只读数据：不让 Vue 逐条建立响应式
         this.cc.lang = item.lanDoc || item.lan || '字幕';
         this.cc.pickKey = String(item.lan || item.id || '');
         this.cc.state = 'ready';
@@ -2141,7 +2154,7 @@ export default {
       this.savePlayerPrefs();
     },
     savePlayerPrefs() {
-      setJson(KEYS.player, { dmOn: this.dm.enabled !== false, ccOn: this.cc.enabled !== false, ccKey: this.ccPref || '' });
+      setJson(KEYS.player, { dmOn: this.dm.enabled !== false, ccOn: this.cc.enabled !== false, ccKey: this.ccPref || '', hfr: this.hfr });
     },
     async onCcRowClick() {
       if (!this.cc.items || !this.cc.items.length) {
@@ -2170,29 +2183,63 @@ export default {
     async loadDanmaku(session, myGen) {
       this.dm = { enabled: this.dm ? this.dm.enabled !== false : true, state: 'loading', note: '弹幕加载中…', count: 0 };
       try {
-        const r = await fetchDanmakuSegments(this.client, session.aid, session.cid, Math.round((session.durationMs || 0) / 1000));
-        if (this.gen !== myGen) return;
-        if (!r.ok) {
-          this.dm.state = 'none';
-          this.dm.note = r.error === 'BAD_ARGS' ? '弹幕不可用' : '弹幕加载失败';
-          await player.setDanmaku('');
-          return;
-        }
-        if (!r.items.length) {
-          this.dm.state = 'none';
-          this.dm.note = '该视频没有弹幕';
-          await player.setDanmaku('');
-          return;
-        }
-        const res = await player.setDanmaku(buildDanmakuText(r.items));
-        this.dm.count = r.items.length;
-        this.dm.state = 'ready';
-        this.dm.note = '';
-        logWarn('[bili] dm loaded ' + r.items.length + ' lines failed=' + (r.failed || 0) + ' native=' + (res && res.ok));
         await player.setDanmakuOn(this.dm.enabled !== false);
+        this._dmLoad = { gen: myGen, aid: session.aid, cid: session.cid, total: segmentCount(Math.round((session.durationMs || 0) / 1000)), got: {}, busy: false, retryAt: 0 };
+        await this.pumpDanmaku();
       } catch (e) {
         if (this.gen === myGen) { this.dm.state = 'none'; this.dm.note = '弹幕加载失败'; }
       }
+    },
+    // 按播放位置取分段：当前 6 分钟一段，临近末尾再取下一段；seek 到别处自动补取
+    async pumpDanmaku() {
+      const d = this._dmLoad;
+      if (!d || d.busy || d.gen !== this.gen || Date.now() < d.retryAt) return;
+      const pos = this.play.positionMs || 0;
+      const cur = Math.min(d.total, Math.floor(pos / 360000) + 1);
+      const want = !d.got[cur] ? cur : cur < d.total && !d.got[cur + 1] && pos % 360000 > 300000 ? cur + 1 : 0;
+      if (!want) return;
+      d.busy = true;
+      try {
+        const r = await this.client.getBinary(danmakuSegmentUrl(d.cid, d.aid, want), { timeout: 10000, cancelled: () => d.gen !== this.gen });
+        if (d.gen !== this.gen) return;
+        if (!r.ok) {
+          d.retryAt = Date.now() + 15000;
+          if (!this.dm.count) { this.dm.state = 'none'; this.dm.note = '弹幕加载失败'; }
+          return;
+        }
+        d.got[want] = true;
+        const res = r.body ? await player.addDanmakuSegment(r.body) : { count: this.dm.count }; // 空响应 = 该段没有弹幕
+        if (d.gen !== this.gen) return;
+        this.dm.count = res.count || 0;
+        this.dm.state = this.dm.count ? 'ready' : 'none';
+        this.dm.note = this.dm.count || d.total > 1 ? '' : '该视频没有弹幕';
+        logWarn('[bili] dm loaded seg=' + want + '/' + d.total + ' added=' + (res.added || 0) + ' total=' + this.dm.count);
+      } finally {
+        d.busy = false;
+      }
+    },
+    // 'fast' = 硬解且优先 60 帧片源；'low' = 硬解 360p；'' = 软解
+    async hwChoice(item) {
+      if (item.kind === 'live' || this.netMode === 'offline' || this._hwBroken) return '';
+      if (this._hwOk === undefined) {
+        const info = await player.info();
+        this._hwOk = !!(info && info.hwDecode);
+      }
+      if (!this._hwOk) return '';
+      return this.hfr && this._slowBvid !== item.bvid ? 'fast' : 'low';
+    },
+    async onToggleHfr() {
+      this.hfr = !this.hfr;
+      this._slowBvid = '';
+      this.savePlayerPrefs();
+      const s = this.play.session;
+      if (s && s.hw && (this.play.state === 'playing' || this.play.state === 'paused')) { this.closeChapters(); await this.retryPlayback(); }
+    },
+    // 面板打开时不抢走页面（可能正在写评论），关闭后再播下一个
+    playNext(item) {
+      if (this.commentsOpen || this.chaptersOpen || this.imBusy) { this._nextItem = item; return; }
+      this._nextItem = null;
+      this.onPlayItem(item).catch(() => { this.play.note = '自动播放失败，请重试'; });
     },
     async onToggleDanmaku() {
       this.dm.enabled = !this.dm.enabled;
@@ -2385,6 +2432,7 @@ export default {
       this.chaptersOpen = false;
       this.favoritePicker = false;
       player.resumeRender().catch(() => {});
+      if (this._nextItem) this.playNext(this._nextItem);
     },
     async onSelectPage(page) {
       const session = this.play.session;
@@ -2393,7 +2441,7 @@ export default {
         this.closeChapters();
         return;
       }
-      await this.reportProgress(true).catch(() => {});
+      this.reportProgress(true).catch(() => {}); // 不等上报：等待期间点返回，旧实现会在离开后又开始播放
       await this.onPlayItem(Object.assign({}, session, { cid: page.cid, positionMs: 0, source: 'page' }));
     },
     async onChapterSeek(chapter) {
@@ -2432,7 +2480,28 @@ export default {
           this.play.note = st.message;
           this.stopPoll();
           logWarn('[bili] poll error: ' + st.message);
+          if (st.hwFailed) { // 硬解不支持这个片源：之后都用软解，从当前位置接着放
+            this._hwBroken = true;
+            return this.retryPlayback();
+          }
+          closeSession(this.makeCtx(myGen)).catch(() => {}); // 出错的只是画面，不收掉的话声音会一直放
           return;
+        }
+        const live = !!(this.play.session && this.play.session.live);
+        // 节点连不上（域名解析或建连卡住，ffmpeg 自己的超时要 15 秒以上）：4 秒没动静就换备用节点
+        if (!live && st.state === 'playing' && !st.resyncing && (st.frames === 0 || !st.audioBytes) && Date.now() - this._openedAt > 4000) {
+          const s = this.play.session, host = st.frames === 0 ? s.host : s.audioHost;
+          const bad = this._badHosts = this._badHosts || {};
+          if (host && !(Date.now() - (bad[host] || 0) < 600000)) {
+            bad[host] = Date.now();
+            logWarn('[bili] 节点 ' + host + ' 4 秒无数据 → 换备用节点');
+            return this.retryPlayback();
+          }
+        }
+        if (this.play.session && this.play.session.hw === 'fast' && st.state === 'playing' && (st.resyncCount >= 2 || st.videoRestarts >= 2)) {
+          this._slowBvid = this.play.session.bvid; // 带宽撑不住高帧率：本视频改用 360p
+          logWarn('[bili] 高帧率反复断流 resync=' + st.resyncCount + ' restart=' + st.videoRestarts + ' → 改用 360p');
+          return this.retryPlayback();
         }
         // 每秒采样（v1.3.0 音频重写证据链）：ab/ad/u(欠载)w(写失败)rd(环满丢弃)
         // v1.8.0 追加 skip(滞后帧)/drift(可闻音频−画面,正=声音超前)：修复后 drift 应稳在 ±100ms
@@ -2508,7 +2577,7 @@ export default {
             this._avRecoverAt = now;
             logWarn('[bili] A/V stall: video ' + st.videoStallMs + 'ms 无新帧但音频在播 → seek 恢复 pos=' + st.positionMs);
             this.play.note = '音画不同步，正在恢复…';
-            this.onSeek(0.001) /* = seek(pos+1)：重启双进程并重新过起播门 */
+            (live ? this.retryPlayback() : this.onSeek(0.001)) /* 点播 = seek(pos+1)；直播没有时长不能 seek，重新打开 */
               .catch(function (e) {
                 logWarn('[bili] A/V recover seek: ' + (e && e.message));
               });
@@ -2530,7 +2599,7 @@ export default {
             this._hardStallAt = now2;
             logWarn('[bili] hard stall: video ' + st.videoStallMs + 'ms 无帧且音频冻结 → 双重启');
             this.play.note = '网络不稳定，正在重连…';
-            this.onSeek(0.001).catch(function (e) {
+            (live ? this.retryPlayback() : this.onSeek(0.001)).catch(function (e) {
               logWarn('[bili] hard stall restart: ' + (e && e.message));
             });
           }
@@ -2550,14 +2619,15 @@ export default {
         }
         const metricNow = Date.now();
         if (metricNow - metricAt >= 5000) {
-          const fps = st.frames >= metricFrames ? ((st.frames - metricFrames) * 1000 / (metricNow - metricAt)).toFixed(1) : '恢复中';
+          const fps = st.framesShown >= metricFrames ? ((st.framesShown - metricFrames) * 1000 / (metricNow - metricAt)).toFixed(1) : '恢复中';
           this.playbackMetrics = fps + ' fps · 音画差 ' + (st.avDriftMs || 0) + ' ms · 欠载 ' + (st.audioUnderruns || 0);
-          metricFrames = st.frames;
+          metricFrames = st.framesShown;
           metricAt = metricNow;
         }
         this.play.positionMs = st.positionMs;
         this.refreshCc();
-        this.reportProgress(false).catch(() => {});
+        if (st.state !== 'ended') this.reportProgress(false).catch(() => {}); // 播完只报"已看完"，避免两个请求先后到达时互相覆盖
+        this.pumpDanmaku().catch(() => {});
         this.play.frames = st.frames;
         this._decodedFrames = st.frames;
         if (Date.now() - (this._checkpointAt || 0) >= 15000) {
@@ -2572,7 +2642,7 @@ export default {
           this.stopPoll();
           logWarn('[bili] video ended frames=' + st.frames);
           const nextItem = nextPlaybackItem(this.play.session, this.library.endMode);
-          if (nextItem && this.gen === myGen) this.onPlayItem(nextItem).catch(() => { this.play.note = '自动播放失败，请重试'; });
+          if (nextItem && this.gen === myGen) this.playNext(nextItem);
         } else if (st.state === 'paused') {
           this.play.state = 'paused';
         } else if (st.state === 'playing') {
@@ -2627,6 +2697,7 @@ export default {
       try {
         const r = await seekBy(this.makeCtx(gen), clamped, session.durationMs, 0);
         if (gen !== this.gen || epoch !== this.seekEpoch) return;
+        this._openedAt = Date.now(); // 定位会重新拉流，"多久没动静"从现在算起
         if (r.ok) { this.play.positionMs = Number.isFinite(r.positionMs) ? r.positionMs : r.target; this.play.note = ''; this.reportProgress(true).catch(() => {}); }
         else { this.play.positionMs = previous; this.play.note = r.message; }
       } catch (e) {
@@ -2639,12 +2710,12 @@ export default {
     /* 评论面板显示权交接：打开=暂停 fb 输出（解码/音频照常）→ UI 独占无闪；关闭恢复。
        图文模式无播放会话，不碰 player。 */
     openComments() {
-      this.commentsPanel='comments';
       if(this.netMode==='offline'){this.cacheNote='离线模式禁止联网';return;}
       if (!(this.replyCtx && this.replyCtx.oid > 0)) {
         this.statusText = '评论加载中，请稍候';
         return;
       }
+      this.commentsPanel='comments';
       this.commentsOpen = true;
       if (this.mode === 'play') {
         player.pauseRender().catch(function (e) {
@@ -2661,6 +2732,7 @@ export default {
           logWarn('[bili] resumeRender: ' + (e && e.message));
         });
         logWarn('[bili] comments close → render resumed');
+        if (this._nextItem) this.playNext(this._nextItem);
       }
     },
 
@@ -3121,6 +3193,7 @@ export default {
     },
     async onBack() {
       this.checkpointPlayback();
+      this._nextItem = null;
       this.chaptersOpen = false;
       if (this.netMode === 'offline' && this.play.session) await saveLocalHistory(this.play.session, this.play.positionMs || 0);
       this.reportProgress(true).catch(() => {});

@@ -224,6 +224,32 @@ export async function cancelNativePosts() {
   }
 }
 
+function waitBinary(mod, id, limit, cancelled) {
+  const t0 = Date.now();
+  return new Promise((resolve, reject) => {
+    const give = (message) => {
+      clearInterval(timer);
+      mod.cancelJob(id);
+      reject(new Error(message));
+    };
+    const timer = setInterval(() => {
+      let r = null;
+      if (cancelled && cancelled()) return give('已取消');
+      try {
+        r = mod.takeBinary(id);
+      } catch (e) {
+        return give((e && e.message) || String(e));
+      }
+      if (r) {
+        clearInterval(timer);
+        resolve(r);
+      } else if (Date.now() - t0 > limit * 2 + 2000) { // 证书错误时原生侧会重试一次
+        give('超时(' + limit + 'ms)');
+      }
+    }, 50);
+  });
+}
+
 // 二进制 GET（弹幕 protobuf 等）：native httpjson getBinary → ArrayBuffer 原样返回。
 // jsapi http 实测把 1.2MB body 截成 2 字节（0x22…）不可用——只有 native curl 能保字节。
 // opts: { headers, timeout } → { statusCode, body:ArrayBuffer, errorMessage }（失败 throw 带 stage）
@@ -231,14 +257,17 @@ export async function httpGetBinary(url, opts) {
   const o = opts || {};
   const limit = o.timeout || 15000;
   const mod = await loadHttpJson();
-  if (!mod || typeof mod.getBinary !== 'function') {
+  if (!mod || (typeof mod.startGet !== 'function' && typeof mod.getBinary !== 'function')) {
     const err = new Error('NET_NATIVE_MISSING: libjsapi_httpjson.so 无 getBinary（需重编升级）');
     err.stage = 'transport';
     throw err;
   }
   let r;
   try {
-    r = mod.getBinary(url, headersToLines(o.headers), limit);
+    // startGet 在后台线程下载；getBinary 会把整个界面卡到下载结束，只在旧库上兜底
+    r = typeof mod.startGet === 'function'
+      ? await waitBinary(mod, mod.startGet(url, headersToLines(o.headers), limit), limit, o.cancelled)
+      : mod.getBinary(url, headersToLines(o.headers), limit);
   } catch (e) {
     const err = new Error('NET_NATIVE_GET: ' + ((e && e.message) || e));
     err.stage = 'transport';

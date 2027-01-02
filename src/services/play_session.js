@@ -8,7 +8,7 @@ import { offlineResult } from './offline.js';
 // 控制：toggle / seekBy(±20s) / readStatus / closeSession，全部幂等、结构化错误。
 // 直播技术留档：getRoomPlayInfo 唯一 avc 档是 720p，本机软解 0.76x 不实时 → **必须经服务端转码**；
 //         服务端 v5 以 HLS 1s 分片回传，笔端实测 480p30 解 1.2x 余量（2026-10-07 真机）。
-import { DASH_QN_LADDER, QN_LADDER, HTML5_FPS, buildPlayurlQuery, parseHtml5Response, parseDashResponse, validateStreamUrl } from './bili/playurl.js';
+import { hostOf, DASH_QN_LADDER, QN_LADDER, HTML5_FPS, buildPlayurlQuery, parseHtml5Response, parseDashResponse, validateStreamUrl } from './bili/playurl.js';
 import { deriveMixinKey } from './bili/wbi.js';
 import { playVideoRects } from './screen.js';
 
@@ -85,7 +85,7 @@ export function resolveLiveUrl(ctx, item) {
 //   失败时**必须带出 stage/code/message**：nav 在笔上是间歇性失败（真机日志
 //   `load search 首次失败(wbi)` 反复出现），只回 null 会让 UI 只能显示 code=?，无法诊断。
 export async function ensureMixinResult(ctx) {
-  if (ctx.mixinMemo && ctx.mixinMemo.key) return { ok: true, key: ctx.mixinMemo.key };
+  if (ctx.mixinMemo && ctx.mixinMemo.key && Date.now() - (ctx.mixinMemo.at || 0) < 600000) return { ok: true, key: ctx.mixinMemo.key };
   const r = await ctx.client.fetchWbiKeys();
   if (!r.ok) {
     return {
@@ -131,6 +131,13 @@ export async function resolveVideoUrl(ctx, item) {
   const v = await ctx.client.fetchView(item.bvid);
   if (cancelled(ctx)) return { ok: false, stage: 'cancel', message: '已取消' };
   if (!v.ok) return { ok: false, stage: 'view', subStage: v.stage, message: v.message };
+  if (ctx.progress) { // 云端进度与 view 并行查询；没有云端记录时沿用本地进度
+    const cp = await ctx.progress;
+    if (cancelled(ctx)) return { ok: false, stage: 'cancel', message: '已取消' };
+    if (cp && cp.ok && cp.found && cp.cid > 0 && (cp.progress > 0 || item.positionMs === undefined)) {
+      item = Object.assign({}, item, cp.progress > 0 ? { cid: cp.cid, positionMs: cp.progress * 1000 } : { cid: cp.cid });
+    }
+  }
   const pages = Array.isArray(v.pages) ? v.pages : [];
   const selected = pages.filter((p) => p.cid === Number(item.cid))[0] || pages.filter((p) => p.cid === v.cid)[0];
   const cid = selected ? selected.cid : v.cid;
@@ -160,7 +167,7 @@ export async function resolveVideoUrl(ctx, item) {
     if (!built.ok) return { ok: false, stage: 'param', message: built.message };
     const res = await ctx.client.fetchPlayurl(built.query);
     if (cancelled(ctx)) return { ok: false, stage: 'cancel', message: '已取消' };
-    const parsed = parseDashResponse(res, qn, true);
+    const parsed = parseDashResponse(res, qn, true, ctx.hw, ctx.avoidHost);
     if (!parsed.ok) {
       last = { stage: parsed.stage === 'api' ? 'playurl' : parsed.stage, message: parsed.message };
       if (ctx.log) {
@@ -182,7 +189,7 @@ export async function resolveVideoUrl(ctx, item) {
     // 实为 720p/1080p（High@L5.1，真机 CPU 100% 吞吐仅 93% 实证）→ 按实际像素拒载，
     // 落到 durl 真 360p 单文件路径（DASH_QN_LADDER 走完后自然回退）。
     const px = (parsed.width || 0) * (parsed.height || 0);
-    if (px > MAX_DECODE_PIXELS) {
+    if (!parsed.hwCodec && px > MAX_DECODE_PIXELS) {
       last = { stage: 'playurl', message: 'DASH 分辨率超解码预算' };
       if (ctx.log) {
         ctx.log('[bili] dash qn' + parsed.qn + ' ' + parsed.width + 'x' + parsed.height +
@@ -203,7 +210,7 @@ export async function resolveVideoUrl(ctx, item) {
     if (ctx.log) {
       ctx.log(
         '[bili] stream DASH qn=' + parsed.qn + ' ' + (parsed.width || '?') + 'x' + (parsed.height || '?') +
-          ' vb=' + parsed.bandwidth + ' ' + parsed.codecs +
+          '@' + Math.round(parsed.sourceFps) + ' vb=' + parsed.bandwidth + ' ' + parsed.codecs + (parsed.hwCodec ? ' 硬解' : ' 软解') +
           ' ab=' + parsed.audioBandwidth + ' host=' + vv.host +
           ' | 可用档位: ' + parsed.avail
       );
@@ -212,6 +219,9 @@ export async function resolveVideoUrl(ctx, item) {
       ok: true,
       url: parsed.videoUrl,
       fps: parsed.fps,
+      hwCodec: parsed.hwCodec,
+      audioHost: audioUrl ? hostOf(audioUrl) : '',
+      sourceFps: parsed.sourceFps,
       audioUrl: audioUrl,
       qn: parsed.qn || qn,
       cid: cid,
@@ -294,8 +304,10 @@ export async function openVideo(ctx, item) {
     rect: rects.physical,
     audioDevice: '',
     userAgent: ctx.offline ? '' : ctx.mediaUa,
-    referer: ctx.offline ? '' : ctx.mediaReferer
+    referer: ctx.offline ? '' : ctx.mediaReferer,
+    hwCodec: rs.hwCodec || ''
   });
+  if (openRes && openRes.code === 'PLAYER_HW_UNAVAILABLE') return openVideo(Object.assign({}, ctx, { hw: '' }), item);
   if (!openRes || openRes.ok !== true) {
     return {
       ok: false,
@@ -332,6 +344,9 @@ export async function openVideo(ctx, item) {
       aid: rs.aid || 0, /* 评论 oid（直播 = 0 → 评论不可用） */
       durationMs: rs.durationMs,
       input: rs.url, input2: rs.audioUrl || '', width: rs.width, height: rs.height, fps: HTML5_FPS,
+      host: rs.host || '', audioHost: rs.audioHost || '',
+      hw: rs.hwCodec ? ctx.hw : '', sourceFps: rs.sourceFps || 0,
+      localPath: ctx.offline ? item.localPath || '' : '',
       outWidth: openRes.outWidth,
       outHeight: openRes.outHeight
     }
@@ -387,6 +402,7 @@ export async function readStatus(ctx) {
         ok: false,
         state: 'error',
         message: st.error || '播放错误',
+        hwFailed: !!st.hwFailed,
         frames: st.frames || 0,
         positionMs: st.positionMs || 0
       },
@@ -421,6 +437,7 @@ export async function readStatus(ctx) {
      * v1.9.0：audioBufMs=可闻锚修正量（aplay 管道+ALSA 缓冲，恒定即正常）
      * v1.9.3：videoRestarts=视频断流重启次数（>0=发生过 CDN 断流，表现为短暂追赶后恢复） */
     videoSkips: Number(st.videoSkips) || 0,
+    framesShown: Number(st.framesShown) || 0,
     avDriftMs: Number(st.avDriftMs) || 0,
     audioBufMs: Number(st.audioBufMs) || 0,
     videoRestarts: Number(st.videoRestarts) || 0,

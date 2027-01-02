@@ -27,6 +27,13 @@ export function sourceFrameRate(value) {
   return HTML5_FPS; // Fixed 30fps output; lower-rate sources may repeat frames.
 }
 
+// DASH 条目的真实帧率："60.000"、"16000/266" 两种写法都有
+export function streamFrameRate(value) {
+  const parts = String(value || '').split('/');
+  const n = Number(parts[0]) / (parts.length > 1 ? Number(parts[1]) : 1);
+  return n > 0 && n < 1000 ? n : 0;
+}
+
 export const MAX_STREAM_URL_LEN = 1000;
 
 
@@ -157,18 +164,39 @@ function scoreStreamUrl(u) {
   return 1;
 }
 
-// 从 [baseUrl, ...backupUrl] 挑最优；全被淘汰时回退任何有效 https 候选（保底可播）
-function pickStreamUrl(entry) {
+// 从 [baseUrl, ...backupUrl] 挑最优；全被淘汰时回退任何有效 https 候选（保底可播）。
+// avoid(host)=true 的节点（刚才连不上的）排到最后，只要还有别的镜像就不用它。
+function pickStreamUrl(entry, avoid) {
   const cands = [entry.baseUrl || entry.base_url || ''];
   const bu = entry.backupUrl || entry.backup_url || [];
   if (Array.isArray(bu)) bu.forEach((u) => cands.push(u));
   const valid = cands.filter((u) => u && /^https:\/\//.test(u));
   const ranked = valid
-    .map((u) => ({ u: u, s: scoreStreamUrl(u) }))
+    .map((u) => ({ u: u, s: scoreStreamUrl(u) + (avoid && avoid(hostOf(u)) ? 10 : 0) }))
     .sort((a, b) => a.s - b.s);
   const good = ranked.filter((x) => x.s >= 0);
   if (good.length) return good[0].u;
   return ranked.length ? ranked[0].u : '';
+}
+
+// 硬件解码选流。hw='fast'：片源有 50/60 帧就选它（画面流畅度翻倍）；'low'：只取 360p 左右。
+// 屏幕视频区只有 452×254，分辨率取够用的最小一档；同一档取码率最低的（通常是 HEVC）。
+// 只收 8 位 H.264 / HEVC Main、长边 ≤1920：HDR、杜比视界、AV1、4K 一律不选。
+function pickForHardware(vids, hw) {
+  const fit = vids.map((x) => {
+    const c = String(x.codecs || '');
+    const w = Number(x.width) || 0, h = Number(x.height) || 0;
+    return {
+      x: x,
+      codec: /^avc1\.(42|4d|58|64)/i.test(c) ? 'avc' : /^(hvc1|hev1)\.1\./i.test(c) ? 'hevc' : '',
+      fps: streamFrameRate(x.frameRate || x.frame_rate),
+      long: Math.max(w, h), short: Math.min(w, h), bw: Number(x.bandwidth) || 0
+    };
+  }).filter((e) => e.codec && e.short > 0 && e.long <= 1920);
+  const fast = hw === 'fast' ? fit.filter((e) => e.fps > 45) : [];
+  const enough = fit.filter((e) => e.fps <= 45 && e.short >= 360);
+  const pool = fast.length ? fast : enough.length ? enough : fit;
+  return pool.sort((a, b) => a.short - b.short || a.bw - b.bw)[0] || null;
 }
 
 // DASH(fnval=16) 响应 → {ok, videoUrl, audioUrl, qn, durationMs, bandwidth, codecs, audioBandwidth}
@@ -179,7 +207,7 @@ function pickStreamUrl(entry) {
 //   2) 条目内 URL 按 scoreStreamUrl 挑（快域 bilivideo.com 优先）。
 //   3) 音频取最低档（实测 66kbps ≈ 设备实测带宽 646kbps 的 1/10 → 分离后声音供给恒稳）。
 //   4) 无 dash 结构 → hasDurl 信号，调用方回退 fnval=1 单文件路径。
-export function parseDashResponse(res, wantQn, requireAvc) {
+export function parseDashResponse(res, wantQn, requireAvc, hw, avoid) {
   if (!res || res.ok === false) {
     return {
       ok: false,
@@ -212,14 +240,15 @@ export function parseDashResponse(res, wantQn, requireAvc) {
   const avc = pool.filter((x) => String(x.codecs || '').indexOf('avc1') === 0);
   /* 多档取流时，requireAvc=1 的中间档若没有 avc1 就返回 codec 错误，交由调用方试下一档；
    * 最后一档可允许其他编码兜底，以保留可播放性。当前发布阶梯只有 id16。 */
-  if (!avc.length && requireAvc) {
+  const best = hw ? pickForHardware(vids, hw) : null;
+  if (!best && !avc.length && requireAvc) {
     return { ok: false, stage: 'codec', message: 'qn' + qn + ' 无 avc1 流', avail: avail };
   }
-  const pick = (avc.length ? avc : pool).slice().sort(byPx)[0];
-  const videoUrl = pickStreamUrl(pick);
+  const pick = best ? best.x : (avc.length ? avc : pool).slice().sort(byPx)[0];
+  const videoUrl = pickStreamUrl(pick, avoid);
   if (!videoUrl) return { ok: false, stage: 'parse', hasDurl: false, message: 'dash.video 无可用 URL', avail: avail };
   const auds = (dash.audio || []).slice().sort(byBw);
-  const audioUrl = auds.length ? pickStreamUrl(auds[0]) : '';
+  const audioUrl = auds.length ? pickStreamUrl(auds[0], avoid) : '';
   return {
     ok: true,
     videoUrl: videoUrl,
@@ -228,6 +257,8 @@ export function parseDashResponse(res, wantQn, requireAvc) {
     width: Number(pick.width) || 0,
     height: Number(pick.height) || 0,
     fps: sourceFrameRate(pick.frameRate || pick.frame_rate),
+    sourceFps: streamFrameRate(pick.frameRate || pick.frame_rate),
+    hwCodec: best ? best.codec : '',
     bandwidth: Number(pick.bandwidth) || 0,
     codecs: String(pick.codecs || ''),
     audioBandwidth: auds.length ? Number(auds[0].bandwidth) || 0 : 0,

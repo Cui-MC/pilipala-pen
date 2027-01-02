@@ -100,6 +100,7 @@
 #include <string.h>
 #include <sys/ioctl.h>   /* FIONREAD：读 aplay 管道实际占用量（v2.9.4 音频锚精确化） */
 #include <sys/mman.h>
+#include <sys/prctl.h>    /* PR_SET_PDEATHSIG */
 #include <sys/resource.h> /* setpriority：aplay 提优先级 */
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -230,6 +231,7 @@ static int read_pair_file(const char *path, long *a, long *b) {
 
 #ifdef PENBILI_DRM_BACKEND
 #include "drm_backend.h"
+#include "hw_decoder.h"
 static int backend_config(const char *json, const char *key, int fallback) {
     const char *p = strstr(json, key);
     if (!p || !(p = strchr(p, ':'))) return fallback;
@@ -432,6 +434,19 @@ struct session {
     long audio_base_ms;         /* v1.9.3 音频时钟基准（writer_bytes==0 时的内容位置，= 起播 start_ms） */
     long video_base_ms;         /* v1.9.3 视频时钟基准（断流恢复后独立重置，通常=audio_base） */
     int video_retries;          /* v1.9.3 视频流中途断流重启次数（上限 5，防无限循环） */
+    double clk_lead;            /* 音频锚比声卡硬件指针超前的毫秒数（aplay 手里还攥着一块数据） */
+    double clk_off;             /* 平滑播放时钟 = 单调时钟 + clk_off（见 av_clock_ms） */
+    int clk_valid;
+    long shown;                 /* 真正送显的帧数（不含追赶时跳过的帧） */
+    int trace;                  /* 存在 /tmp/vp_debug 时，每秒往 vp_trend.log 写一行 */
+    unsigned vb_last;
+    long vb_hist[4];            /* 相邻两次送显相隔 1/2/3/更多 个刷新周期的次数 */
+#ifdef PENBILI_DRM_BACKEND
+    int hw_codec;               /* 0 = 软解；否则 HW_CODEC_*，见 hw_decoder.h */
+    long last_serial;           /* 上次送显的画面编号（见 hw_decoder.serial）、当时有无弹幕、缩放 */
+    int last_quiet, last_zoom;
+    struct hw_decoder hw;
+#endif
 };
 
 static struct session g_s;
@@ -547,6 +562,20 @@ static void kill_child(pid_t *pid) {
     stop_group(&pid, 1);
 }
 
+/* fork 之后、exec 之前：关掉从界面进程继承来的描述符（DRM、输入设备、其他管道……） */
+static void close_inherited(int keep) {
+    for (int fd = keep + 1; fd < 1024; fd++) close(fd);
+}
+
+/* 播放用子进程还要随界面进程一起退出：否则 miniapp 崩溃后 ffmpeg/aplay 会成为孤儿，
+ * 互相持有对方的管道而永不退出，并占住旧的 DRM 描述符。 */
+static void child_isolate(int keep) {
+    setpgid(0, 0);
+    prctl(PR_SET_PDEATHSIG, SIGKILL);
+    if (getppid() == 1) _exit(126);
+    close_inherited(keep);
+}
+
 static void close_fd(int *fd) {
     if (*fd >= 0) {
         close(*fd);
@@ -603,6 +632,10 @@ static int blit_session_frame(struct session *s, const unsigned char *frame) {
         zoom_rgba((const uint32_t *)frame, (uint32_t *)s->zoom_frame, s->rect_w, s->rect_h, zoom);
         frame = s->zoom_frame;
     }
+#ifdef PENBILI_DRM_BACKEND
+    return pen_blit(frame, s->rect_x, s->rect_y, s->rect_w, s->rect_h,
+                    dm_enabled() && dm_count() > 0 ? s->position_ms : -1);
+#else
     if (dm_enabled() && dm_count() > 0) {
         int rw = s->rect_w, rh = s->rect_h;
         size_t bytes = (size_t)rw * (size_t)rh * 4u;
@@ -628,7 +661,75 @@ static int blit_session_frame(struct session *s, const unsigned char *frame) {
         }
     }
     return fb_blit(frame, s->rect_x, s->rect_y, s->rect_w, s->rect_h);
+#endif
 }
+
+#ifdef PENBILI_DRM_BACKEND
+/* 硬解：ffmpeg 只下载 + 拆封装，压缩码流经管道交给解码线程。
+ * 管道里是压缩数据：8MB 约等于 1080p60 的 15 秒，网络抖动先由它吸收
+ *（软解路径的管道里是解码后的画面，同样内存只有 0.5 秒）。 */
+static int spawn_ffmpeg_hw(struct session *s, long start_ms) {
+    int vpipe[2], i = 0, http = !strncmp(s->input, "http://", 7) || !strncmp(s->input, "https://", 8);
+    char ss[32], hdr[544], *argv[48];
+    pid_t pid;
+    if (pipe2(vpipe, O_CLOEXEC) != 0) return -1;
+    ensure_pipe_max_raised();
+    for (int cap = 8 << 20; cap >= 1 << 20 && fcntl(vpipe[1], F_SETPIPE_SZ, cap) < 0; cap /= 2) {}
+    s->video_pipe_bytes = g_vpipe_bytes = fcntl(vpipe[1], F_GETPIPE_SZ);
+    snprintf(ss, sizeof(ss), "%ld.%03ld", start_ms / 1000, start_ms % 1000);
+    argv[i++] = "ffmpeg"; argv[i++] = "-nostdin"; argv[i++] = "-hide_banner";
+    argv[i++] = "-loglevel"; argv[i++] = "error";
+    argv[i++] = "-probesize"; argv[i++] = "65536";
+    argv[i++] = "-analyzeduration"; argv[i++] = "5000000";
+    if (http) {
+        argv[i++] = "-rw_timeout"; argv[i++] = "15000000";
+        argv[i++] = "-reconnect"; argv[i++] = "1";
+        argv[i++] = "-reconnect_streamed"; argv[i++] = "1";
+        argv[i++] = "-reconnect_delay_max"; argv[i++] = "10";
+    }
+    if (s->user_agent[0]) { argv[i++] = "-user_agent"; argv[i++] = s->user_agent; }
+    if (s->referer[0]) {
+        snprintf(hdr, sizeof(hdr), "Referer: %s\r\n", s->referer);
+        argv[i++] = "-headers"; argv[i++] = hdr;
+    }
+    argv[i++] = "-ss"; argv[i++] = ss;
+    argv[i++] = "-i"; argv[i++] = s->input;
+    argv[i++] = "-map"; argv[i++] = "0:v:0";
+    argv[i++] = "-c:v"; argv[i++] = "copy";
+    argv[i++] = "-muxdelay"; argv[i++] = "0";
+    argv[i++] = "-muxpreload"; argv[i++] = "0";
+    argv[i++] = "-output_ts_offset"; argv[i++] = HW_TS_OFFSET_STR;
+    argv[i++] = "-f"; argv[i++] = "mpegts"; argv[i++] = "pipe:3";
+    argv[i] = NULL;
+    pid = fork();
+    if (pid == 0) {
+        int out = fcntl(vpipe[1], F_DUPFD_CLOEXEC, 10), logfd;
+        if (out < 0 || dup2(out, 3) < 0) _exit(126);
+        logfd = open(LOG_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (logfd >= 0) dup2(logfd, 2);
+        child_isolate(3);
+        setpriority(PRIO_PROCESS, 0, -5);
+        execv(FFMPEG_PATH, argv);
+        _exit(127);
+    }
+    close(vpipe[1]);
+    if (pid < 0) { close(vpipe[0]); return -1; }
+    s->ff_pid = pid;
+    s->hw.codec = s->hw_codec;
+    s->hw.fps = s->fps;
+    s->hw.w = s->out_w;
+    s->hw.h = s->out_h;
+    s->hw.transpose = s->transpose;
+    s->last_serial = -1;
+    s->video_fd = hw_start(&s->hw, vpipe[0]);
+    if (s->video_fd < 0) { /* 内存或线程不足：ff_pid 由调用方的失败路径回收 */
+        close(vpipe[0]);
+        kill_child(&s->ff_pid);
+        return -1;
+    }
+    return 0;
+}
+#endif
 
 static int spawn_ffmpeg(struct session *s, long start_ms, int with_audio) {
     int vpipe[2] = { -1, -1 };
@@ -640,10 +741,12 @@ static int spawn_ffmpeg(struct session *s, long start_ms, int with_audio) {
                    * 是弱视频卡顿主因——2026-10-01 用户实测关弹幕即流畅） */
     char arbuf[16]; /* 音频采样率（蓝牙 48000 / 内置 44100） */
     char hdr[544]; /* "Referer: <url>\r\n"，仅当设置了 referer 才用 */
-    char logfd_path_check[8];
 
-    if (pipe(vpipe) != 0) return -1;
-    if (with_audio && pipe(apipe) != 0) {
+#ifdef PENBILI_DRM_BACKEND
+    if (s->hw_codec) return with_audio ? -1 : spawn_ffmpeg_hw(s, start_ms);
+#endif
+    if (pipe2(vpipe, O_CLOEXEC) != 0) return -1;
+    if (with_audio && pipe2(apipe, O_CLOEXEC) != 0) {
         close(vpipe[0]);
         close(vpipe[1]);
         return -1;
@@ -703,7 +806,6 @@ static int spawn_ffmpeg(struct session *s, long start_ms, int with_audio) {
     snprintf(ss, sizeof(ss), "%ld.%03ld", (long)(start_ms / 1000), (long)(start_ms % 1000));
     snprintf(rbuf, sizeof(rbuf), "%d", s->fps);
     snprintf(arbuf, sizeof(arbuf), "%d", s->audio_rate > 0 ? s->audio_rate : 44100);
-    (void)logfd_path_check;
 
     pid = fork();
     if (pid < 0) {
@@ -728,6 +830,7 @@ static int spawn_ffmpeg(struct session *s, long start_ms, int with_audio) {
         if(apipe[1]>=0)close(apipe[1]);
         if(dup2(vsafe,3)<0 || (with_audio && dup2(asafe,4)<0))_exit(126);
         close(vsafe);if(asafe>=0)close(asafe);
+        child_isolate(with_audio ? 4 : 3);
         logfd = open(LOG_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (logfd >= 0) {
             dup2(logfd, 2);
@@ -978,7 +1081,7 @@ static int spawn_ffaudio(struct session *s) {
     char arbuf[16];
     char hdr[544];
 
-    if (pipe(apipe) != 0) return -1;
+    if (pipe2(apipe, O_CLOEXEC) != 0) return -1;
     fcntl(apipe[1], F_SETPIPE_SZ, 262144);
     snprintf(ss, sizeof(ss), "%ld.%03ld", (long)(s->start_ms / 1000), (long)(s->start_ms % 1000));
     snprintf(arbuf, sizeof(arbuf), "%d", s->audio_rate > 0 ? s->audio_rate : 44100);
@@ -999,6 +1102,8 @@ static int spawn_ffaudio(struct session *s) {
         close(apipe[0]);close(apipe[1]);
         if(dup2(asafe,4)<0)_exit(126);
         close(asafe);
+        close(3);
+        child_isolate(4);
         logfd = open(LOG_AUDIO_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644); /* 音频进程独立日志 */
         if (logfd >= 0) {
             dup2(logfd, 2);
@@ -1073,19 +1178,17 @@ static int spawn_aplay(struct session *s, const char *device) {
     s->audio_dev[0] = '\0';
     if (!use || !use[0]) {
         /* 空 = 自动：已连接蓝牙耳机就走蓝牙（bluealsa），否则用内置扬声器 */
-        if (detect_bt_pcm(devbuf, sizeof(devbuf)) == 0) {
-            use = devbuf;
-            s->audio_is_bt = 1;
-        }
+        if (detect_bt_pcm(devbuf, sizeof(devbuf)) == 0) use = devbuf;
     } else if (strcmp(use, "speaker") == 0 || strcmp(use, "default") == 0) {
         use = NULL; /* 显式要求内置扬声器 */
     }
     if (use && use[0]) {
+        s->audio_is_bt = strncmp(use, "bluealsa", 8) == 0;
         strncpy(s->audio_dev, use, sizeof(s->audio_dev) - 1);
         s->audio_dev[sizeof(s->audio_dev) - 1] = '\0';
     }
 
-    if (pipe(ppipe) != 0) return -1;
+    if (pipe2(ppipe, O_CLOEXEC) != 0) return -1;
     pid = fork();
     if (pid < 0) {
         close(ppipe[0]);
@@ -1111,6 +1214,7 @@ static int spawn_aplay(struct session *s, const char *device) {
                 close(alog);
             }
         }
+        child_isolate(2);
         argv[i++] = "aplay";
         argv[i++] = "-v"; /* v1.9.0：setup dump → APLAY_LOG_PATH（probe_alsa_buffer 解析） */
         /* 诊断期不加 -q：ALSA underrun/overrun 告警进 /tmp/vp_aplay.log（音频卡顿关键证据） */
@@ -1143,6 +1247,8 @@ static int spawn_aplay(struct session *s, const char *device) {
         _exit(127);
     }
     close(ppipe[0]);
+    /* 名义缓冲：aplay 默认 500ms，蓝牙用 -B 指定了 600ms；拿到 setup 后换成实测值 */
+    s->alsa_buf_bytes = (long)(s->audio_rate > 0 ? s->audio_rate : 44100) * 4L * (s->audio_is_bt ? 6 : 5) / 10;
     s->aplay_pid = pid;
     s->aplay_fd = ppipe[1];
     /* v2.9.3：直播把 writer→aplay 管道加深到 256KB（≈1.45s）。
@@ -1172,6 +1278,8 @@ static int spawn_aplay(struct session *s, const char *device) {
 #define AV_SKIP_MS 100     /* 帧落后音频钟超过此值 → 平滑快进（≈3-4 帧 @24fps；漂移有界的关键） */
 /* v2.9.3：墙钟节拍下落后时的**最大追赶倍率**（1.25 = 略快一点追上，不出现"突然快放"） */
 #define PACE_CATCHUP_MAX 1.25
+#define VSYNC_HALF_MS 8.3    /* 半个刷新周期：选离该刷新时刻最近的一帧 */
+#define AV_RESTART_MS 3000.0 /* X7：落后超过此值才重新拉流；以内靠跳帧追（硬解 1080p60 约 90 帧/秒） */
 #define AV_WAIT_CAP_MS 200 /* durl 单进程模式每帧等待上限（video pipe 满互锁死锁的解扣） */
 /* v2.1.0 音画同步分层：轻微滞后平滑快进追上；过大滞后强制重同步（跳到同步画面） */
 #define AV_RESYNC_MS 1000          /* 帧落后音频钟超过此值 → 强制重同步（"过大"的定义 = 音频最多
@@ -1228,11 +1336,55 @@ static long long audio_anchor_ms(struct session *s) {
     return raw + ((s->state==ST_PLAYING && s->audio_alive && s->writer_bytes>0) ? dt : 0);
 }
 
+#ifdef PENBILI_DRM_BACKEND
+/* 内置声卡（48kHz）的硬件播放指针，毫秒；-1 = 没在播（例如走蓝牙） */
+static long alsa_hw_ms(void) {
+    char b[512];
+    const char *p;
+    if (read_text_file("/proc/asound/card0/pcm0p/sub0/status", b, sizeof(b)) < 0 || !strstr(b, "RUNNING") ||
+        !(p = strstr(b, "hw_ptr")) || !(p = strchr(p, ':'))) return -1;
+    return (long)(strtoll(p + 1, NULL, 10) / 48);
+}
+
+/* 音频锚按"管道占用 + 声卡缓冲"推算，漏掉了 aplay 已读走、还没写进声卡的那一块，
+ * 实测比硬件指针超前 65~100ms（画面比声音早）。用硬件指针校准这个差值；
+ * 欠载重启后硬件指针会归零，差值不在合理范围内就沿用旧值。 */
+static void calibrate_clock(struct session *s) {
+    long hw = alsa_hw_ms();
+    double lead = hw > 500 ? (double)(audio_anchor_ms(s) - hw) : -1;
+    if (lead >= 0 && lead < 300) s->clk_lead += (lead - s->clk_lead) * 0.2;
+}
+
+/* 平滑播放时钟（内容位置，毫秒）。音频锚约每 125ms 才前进一档、中间靠插值，直接拿来卡帧会抖；
+ * 这里用单调时钟走时，音频锚只负责缓慢校正（60Hz 调用下时间常数约 1 秒）。
+ * 偏差超过 80ms（起播、暂停、音频断供）才直接跳过去：音频停住时画面最多多走 80ms 就停下等声音。 */
+static double av_clock_ms(struct session *s) {
+    double m = now_seconds() * 1000.0;
+    double e = (double)(s->audio_base_ms + audio_anchor_ms(s)) - s->clk_lead - (m + s->clk_off);
+    if (!s->clk_valid || e > 80.0 || e < -80.0) {
+        s->clk_off += e;
+        s->clk_valid = 1;
+    } else {
+        s->clk_off += e * 0.015;
+    }
+    return m + s->clk_off;
+}
+
+static void trace_present(struct session *s) {
+    unsigned d;
+    if (pen_vblank_query(0) != 0) return;
+    d = pen_vblank_seq - s->vb_last;
+    s->vb_last = pen_vblank_seq;
+    if (s->shown > 1) s->vb_hist[d < 1 ? 0 : d > 4 ? 3 : d - 1]++;
+}
+
+#endif
+
 /* v2.9.4 直播长跑趋势落盘：约 1 行/秒（调用点在 video_thread 墙钟分支的每秒边界）。
  * 动机：笔息屏后 JS 层被系统挂起（console.warn 停写），长时间（30min+）音画漂移取证
  * 只能由 native 自己完成。字段与 JS 侧 poll tick 对齐，外加 pipe（FIONREAD 实测占用）。 */
 static void dump_trend(const struct session *s) {
-    char lb[440];
+    char lb[700];
     long in_pipe = pipe_pending_bytes(s);
     double bpm = ((double)(s->audio_rate > 0 ? s->audio_rate : 44100)) * 4.0 / 1000.0;
     long long aud, apos, content;
@@ -1249,6 +1401,15 @@ static void dump_trend(const struct session *s) {
                  (long)s->rlen, in_pipe, s->pipe_cap_bytes, s->alsa_buf_bytes,
                  apos, apos - content, s->pace_align_ms, s->video_skips,
                  s->underruns, s->ring_drops, s->video_retries);
+#ifdef PENBILI_DRM_BACKEND
+    if (n > 0 && n < (int)sizeof(lb) && s->trace)
+        n += snprintf(lb + n - 1, sizeof(lb) - (size_t)n + 1,
+                      " shown=%ld vb=%ld/%ld/%ld/%ld drift=%ld alsahw=%ld lead=%.0f dec=%ld err=%ld rga=%ld\n",
+                      s->shown, s->vb_hist[0], s->vb_hist[1], s->vb_hist[2], s->vb_hist[3], s->last_drift_ms,
+                      alsa_hw_ms(), s->clk_lead, (long)s->hw.decoded, (long)s->hw.errors,
+                      s->hw.decoded ? (long)s->hw.convert_us / s->hw.decoded : 0) - 1;
+    if (n > (int)sizeof(lb) - 1) n = (int)sizeof(lb) - 1;
+#endif
     if (n > 0) {
         int fd = open(TREND_LOG_PATH, O_WRONLY | O_CREAT | O_APPEND, 0644);
         if (fd >= 0) {
@@ -1259,12 +1420,13 @@ static void dump_trend(const struct session *s) {
 }
 
 /* 解析 aplay -v 的 setup dump（APLAY_LOG_PATH）取 ALSA 实际 buffer_size（帧）。
- * 调用时机 = writer 预蓄完成后、开写前（距 aplay 起动 ≥800ms，日志必已落盘）。
- * 解析失败保守回退：BT 用 -B 600ms 名义值；扬声器不修正（宁勿过度回退）。 */
-static void probe_alsa_buffer(struct session *s) {
+ * 调用时机 = aplay 已读走数据之后：它先读文件头才打开声卡，开写之前日志里没有 setup。
+ * （旧实现在开写前解析，扬声器下恒为 0 → 音频锚超前 500ms → 画面"追赶"到比声音快半秒。）
+ * 解析到之前用 spawn_aplay 里的名义值。返回 1 = 已解析到。 */
+static int probe_alsa_buffer(struct session *s) {
     char buf[4096];
     int fd = open(APLAY_LOG_PATH, O_RDONLY);
-    if (fd < 0) return;
+    if (fd < 0) return 0;
     {
         ssize_t r = read(fd, buf, sizeof(buf) - 1);
         close(fd);
@@ -1278,14 +1440,12 @@ static void probe_alsa_buffer(struct session *s) {
                 if (p) frames = strtol(p + 1, NULL, 10);
                 if (frames > 0 && frames < 4000000) {
                     s->alsa_buf_bytes = frames * 4; /* S16_LE × 2ch */
-                    return;
+                    return 1;
                 }
             }
         }
     }
-    if (s->audio_is_bt) {
-        s->alsa_buf_bytes = (long)(0.6 * (double)(s->audio_rate > 0 ? s->audio_rate : 44100) * 4.0);
-    }
+    return 0;
 }
 
 /* ---- v2.1.0 视频流重启（强制重同步 / 断流重连共用）---- */
@@ -1302,11 +1462,14 @@ static int respawn_video_locked(struct session *s, long long target_ms) {
     }
     close_fd(&s->video_fd);
     kill_child(&s->ff_pid);
+#ifdef PENBILI_DRM_BACKEND
+    hw_stop(&s->hw);
+#endif
     s->video_base_ms = (long)target_ms;
     s->frames = 0;
     s->clock_raw_ms=0; s->clock_raw_at=0;
     s->position_ms = (long)target_ms;
-    s->video_first_frame = 1;        /* 起播门已过：重启不再等门 */
+    if (s->ever_played) s->video_first_frame = 1; /* 起播门已过：重启不再等门 */
     s->last_blit_at = now_seconds(); /* 巡检基线重置，防恢复期被误判停帧 */
     clock_gettime(CLOCK_MONOTONIC, &s->started_at); /* paced 基线一并重置 */
     s->resync_at = now_seconds(); /* 冷却基准：重启后短期内不再触发漂移重同步 */
@@ -1349,6 +1512,7 @@ static int av_resync_gate(struct session *s) {
  * → 落屏即同步。lead 用**残余漂移反馈**自适应（见 video_thread 首帧处）：落点偏了就修多少，
  * 故首次用先验估值、其后一次即可收敛（比直接测"重启耗时"更准——那个量与落点误差不是一回事）。 */
 static int restart_video_synced(struct session *s) {
+    if (!s->ever_played) return respawn_video_at(s, s->start_ms); /* 还没开播：从头重连 */
     long long target = (long long)s->audio_base_ms + audio_anchor_ms(s) + (long long)s->resync_lead_ms;
     return respawn_video_at(s, target);
 }
@@ -1421,6 +1585,23 @@ static void *video_thread(void *arg) {
             s->probe_audio_bytes = s->audio_bytes;
             continue;
         }
+#ifdef PENBILI_DRM_BACKEND
+        int slot = -1;
+        if (s->hw_codec) {
+            unsigned char token;
+            if (read_full(s->video_fd, &token, 1) != 0) {
+                failed = 1;
+                break;
+            }
+            slot = token & 0x7f;
+            buf = s->hw.frames[slot];
+            if (token & HW_TOKEN_PREVIEW) { /* seek：先显示最近的关键帧，真正的首帧到了再开播 */
+                if (!s->render_paused) blit_session_frame(s, buf);
+                hw_release(&s->hw, slot);
+                continue;
+            }
+        } else
+#endif
         if (read_full(s->video_fd, buf, fsz) != 0) {
             failed = 1;
             break;
@@ -1476,7 +1657,13 @@ static void *video_thread(void *arg) {
             long long elapsed = ms_since(&s->started_at);
             double deadline=(double)s->started_at.tv_sec+(double)s->started_at.tv_nsec/1e9+
                 (double)align/1000.0+(double)(s->frames+1)/(double)s->fps;
+#ifdef PENBILI_DRM_BACKEND
+            while (!s->stop_flag && now_seconds() < deadline - VSYNC_HALF_MS / 1000.0)
+                if (s->state == ST_PAUSED) usleep(30000);
+                else if (pen_wait_vblank() != 0) usleep(4000);
+#else
             wait_render_deadline(s,deadline);
+#endif
             elapsed=ms_since(&s->started_at);
             if (s->stop_flag) break;
             if (elapsed >= target + AV_SKIP_MS) {
@@ -1494,6 +1681,35 @@ static void *video_thread(void *arg) {
                 do_blit = 1;
             }
         } else if (s->audio_enabled) {
+#ifdef PENBILI_DRM_BACKEND
+            /* 每个刷新周期醒一次，显示"此刻应该出现"的最新一帧。
+             * 内容比屏幕快（60 帧片源、面板实际约 58.7Hz）或刚从卡顿恢复时，已经过期的帧直接跳过；
+             * 解码余量充足，几十毫秒就能追平，不需要旧版"慢慢快放"的过程。 */
+            double frame_ms = 1000.0 / (double)s->fps;
+            double due = (double)s->video_base_ms + (double)s->frames * frame_ms, late = 0;
+            int synced = 0;
+            while (!s->stop_flag && s->audio_alive && s->frames > 0 &&
+                   (late = av_clock_ms(s) + VSYNC_HALF_MS - due) < 0) {
+                if (s->state == ST_PAUSED) usleep(30000);
+                else if (pen_wait_vblank() != 0) usleep(4000);
+                synced = 1;
+            }
+            if (s->stop_flag) break;
+            s->last_drift_ms = (long)(late - VSYNC_HALF_MS);
+            if (s->frames > 0 && !s->audio_alive) {
+                s->paced = 1; /* 音频时钟死亡 → 墙钟接管 */
+                clock_gettime(CLOCK_MONOTONIC, &s->started_at);
+                s->pace_align_ms = -(long)((double)s->frames * frame_ms);
+            } else if (late > AV_RESTART_MS && s->frames > 0 && s->audio_input[0] && av_resync_gate(s)) {
+                s->resync_count++; /* 断网太久：跳过积压内容，从当前声音位置重新拉流 */
+                if (restart_video_synced(s) == 0) continue;
+            } else if (late >= frame_ms && s->frames > 0 && now_seconds() - s->last_blit_at < 0.1) {
+                s->video_skips++;
+                do_blit = 0;
+            }
+            if (do_blit && !synced && s->frames > 0) pen_wait_vblank();
+            if (s->frames % 20 == 0) calibrate_clock(s);
+#else
             long long due = s->video_base_ms + (long long)((double)(s->frames + 1) * 1000.0 / (double)s->fps);
             long long apos = s->audio_base_ms + audio_anchor_ms(s);
             long long drift;
@@ -1529,12 +1745,15 @@ static void *video_thread(void *arg) {
                 s->video_skips++;
                 do_blit = 1;
             }
+#endif
         }
+#ifndef PENBILI_DRM_BACKEND
         /* ALSA's period clock can release two due frames in a burst. Bound
          * presentation spacing without changing audio clock, seek or content PTS.
          * At 30fps this is 30ms; small catch-up remains possible (<=1.11x). */
         if(do_blit&&s->frames>0&&s->last_blit_at>0&&s->fps>0)
             wait_render_deadline(s,s->last_blit_at+0.90/(double)s->fps);
+#endif
         if(s->stop_flag)break;
         s->frames++;
         s->ever_played = 1; /* v2.1.0：本会话已出过画（重启后 frames 归零，据此区分中途断流与从未出画） */
@@ -1564,16 +1783,45 @@ static void *video_thread(void *arg) {
         /* render_paused：评论面板/系统UI覆盖时暂停 fb 输出（解码/位置/音频照常）。
          * 根因（2026-09-24 真机三现象钉死）：视频矩形像素归 blit（33ms 写两块）专属，
          * 任何 UI 覆盖都会与其交替抢帧（弹幕层/评论面板/下拉控制中心均闪；暂停后不闪=blit 停）。 */
+#ifdef PENBILI_DRM_BACKEND
+        if (do_blit) {
+            s->shown++;
+            if (s->trace) trace_present(s);
+        }
+        if (do_blit && slot >= 0) { /* 低帧率片源的重复帧：没有弹幕在动就不必重画 */
+            int quiet = dm_idle(s->position_ms), zoom = __atomic_load_n(&s->zoom_percent, __ATOMIC_RELAXED);
+            if (s->hw.serial[slot] == s->last_serial && quiet && s->last_quiet && zoom == s->last_zoom) do_blit = 0;
+            s->last_serial = s->hw.serial[slot];
+            s->last_quiet = quiet;
+            s->last_zoom = zoom;
+        }
+        if (do_blit && blit_session_frame(s, buf) != 0) {
+#else
         if (do_blit && !s->render_paused && blit_session_frame(s, buf) != 0) {
+#endif
             set_error(s, "framebuffer 写入失败");
             s->state = ST_ERROR;
             return NULL;
         }
+#ifdef PENBILI_DRM_BACKEND
+        if (slot >= 0) hw_release(&s->hw, slot);
+        if (s->trace && s->frames % (long)s->fps == 0) dump_trend(s);
+#endif
     }
 
     if (s->stop_flag) return NULL;
 
-    if (failed && (s->ever_played || s->resync_timeout) && s->video_retries < 5 &&
+#ifdef PENBILI_DRM_BACKEND
+    if (failed && s->hw_codec && s->hw.failed) { /* JS 据 hwFailed 改用软解重新打开 */
+        set_error(s, "硬件解码失败");
+        s->state = ST_ERROR;
+        return NULL;
+    }
+#endif
+
+    /* 音频是独立进程时，视频从未出画也走这里：只重连视频。旧逻辑会落到下面的"无音轨重试"，
+     * 一次连接失败就把好端端的声音永久关掉。 */
+    if (failed && s->video_retries < 5 &&
         s->audio_input[0] && s->audio_enabled && s->audio_alive && s->duration_ms > 0 &&
         !(s->duration_ms > 0 && s->position_ms + 2000 >= s->duration_ms)) {
         /* 视频流中途断流（CDN 断开/rw_timeout/进程被杀）≠ 播放结束（v1.9.3，修
@@ -1586,6 +1834,8 @@ static void *video_thread(void *arg) {
          * 会把"重启后的视频流又断"误判成"从未出画"→ 掉进无音轨重试从头重放。 */
         s->video_retries++;
         s->retried_no_audio = 1; /* 视频链已证可产出：后续零帧失败不再走"无音轨重试"（防从头重放） */
+        for (int i = 0; i < s->video_retries * 10 && !s->stop_flag; i++) usleep(20000); /* 0.2 秒起递增，避免瞬间用完次数 */
+        if (s->stop_flag) return NULL;
         /* v2.1.0：断流重启复用"音频位置 + 启动时延"落点（与强制重同步同构）——
          * 首帧落屏即同步；旧逻辑只按音频位置重开，白落一个启动时延又得慢慢追。
          * resyncing 由 respawn_video_at 置位 → JS 显示"加载中…"。 */
@@ -1598,7 +1848,7 @@ static void *video_thread(void *arg) {
         return NULL;
     }
 
-    if (failed && s->frames == 0 && s->audio_input[0] && s->video_retries > 0 && !s->resync_timeout) {
+    if (failed && s->ever_played && s->frames == 0 && s->audio_input[0] && s->video_retries > 0 && !s->resync_timeout) {
         /* 断流恢复重启后仍零帧 = 源确实耗尽（未知时长的视频正常结尾）→ 按结束处理，
          * 不落入下面的无音轨重试（那会从头重放）也不报错误 */
         s->state = ST_ENDED;
@@ -1759,7 +2009,6 @@ static void *audio_writer_thread(void *arg) {
     size_t start_level = rate_bytes * RING_START_MS / 1000;
     if (start_level > high_level) start_level = high_level;
     while (!s->stop_flag && s->rlen < start_level) usleep(20000);
-    probe_alsa_buffer(s); /* v1.9.0：开写前锁定 ALSA 缓冲实测值（音频锚扣减用） */
     /* A/V 起播门（v1.7.1）：视频首帧产出前不开写——弱网下音频(66kbps)常先缓冲完先出声，
      * 画面几秒后才来（先声后画）。门期内 ring 继续蓄（上限 2.7s 无损）、视频 pipe 堵塞
      * 在 1MB 缓冲（ffmpeg 反压等待）。15s 超时放行（网络极差先出声再由 JS 巡检 seek 对齐），
@@ -1774,6 +2023,7 @@ static void *audio_writer_thread(void *arg) {
         s->gate_passed = 1; /* 门结束（放行即判据切换）：巡检从此刻起才有裁决权 */
     }
     int held = 0; /* 滞回状态：0=放行中 1=蓄水暂停中 */
+    int probes = 0;
     while (!s->stop_flag) {
         size_t n;
         /* 水位滞回：跌破 LOW 暂停消费 → 蓄回 HIGH 放行（吸收网络供给抖动） */
@@ -1816,6 +2066,8 @@ static void *audio_writer_thread(void *arg) {
         if (off > 0) {
             s->writer_bytes += (long)off; /* 真实播放时钟（音频时钟锚） */
             ring_drop(s, (size_t)off);
+            if (probes < 40 && s->writer_bytes - pipe_pending_bytes(s) > 16384)
+                probes = probe_alsa_buffer(s) ? 40 : probes + 1;
         }
         if (failed) {
             /* aplay 写失败（EPIPE=设备被占用/早退，实测"bluealsa busy"场景）→
@@ -1840,6 +2092,7 @@ static void stop_children(struct session *s) {
         s->vth_started = 0;
     }
 #ifdef PENBILI_DRM_BACKEND
+    hw_stop(&s->hw);
     pen_stop_refresh();
 #endif
     if (s->ath_started) {
@@ -1950,22 +2203,21 @@ static int session_start(struct session *s, long start_ms, int with_audio, const
     ring_reset(s);
     /* 音频设备/采样率：每次 open（audio_rate==0 触发）探测一次；seek 重启复用同值保持一致。
      * 蓝牙(auto 或显式 bluealsa)→ 48000；内置/speaker → 44100。 */
-    if (with_audio && s->audio_rate == 0) {
-        s->audio_rate = 44100;
-        s->audio_is_bt = 0;
-        if (!audio_device || !audio_device[0]) {
-            char bt[128];
-            if (detect_bt_pcm(bt, sizeof(bt)) == 0) {
-                s->audio_is_bt = 1;
-                s->audio_rate = 48000;
-            }
-        } else if (strncmp(audio_device, "bluealsa", 8) == 0) {
-            s->audio_is_bt = 1;
-            s->audio_rate = 48000;
-        }
-    } else if (!with_audio && s->audio_rate == 0) {
+    char bt[128];
+    if (with_audio) {
+        /* 每次（重）启动都重新探测：旧实现 seek 时沿用旧采样率却重新挑设备，
+         * 播放中途连上蓝牙后会以 44.1k 送给 48k 的设备（变调）。只探测一次，少起一个进程。 */
+        if (!audio_device || !audio_device[0])
+            audio_device = detect_bt_pcm(bt, sizeof(bt)) == 0 ? bt : "speaker";
+        s->audio_rate = strncmp(audio_device, "bluealsa", 8) == 0 ? 48000 : 44100;
+    } else if (s->audio_rate == 0) {
         s->audio_rate = 44100;
     }
+    s->clk_valid = 0;
+    s->clk_lead = 80;
+    s->shown = 0;
+    memset(s->vb_hist, 0, sizeof(s->vb_hist));
+    s->trace = access("/tmp/vp_debug", F_OK) == 0;
     clock_gettime(CLOCK_MONOTONIC, &s->started_at);
     /* A/V 起播门基准：每次 open/seek 重启复位（必须早于 video_thread 创建） */
     s->video_first_frame = 0;
@@ -2092,8 +2344,10 @@ static JSValue js_open(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
     struct session *s = &g_s;
     JSValue res;
     int started;
+    int hw_codec = 0;
 
     (void)this_val;
+    (void)hw_codec;
     if (argc < 10) {
         return JS_ThrowTypeError(ctx, "player.open(input, startMs, durationMs, fps, audio, transpose, x, y, w, h[, audioDevice])");
     }
@@ -2111,6 +2365,26 @@ static JSValue js_open(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
     if (argc > 10 && !JS_IsUndefined(argv[10]) && !JS_IsNull(argv[10])) audioDevice = JS_ToCString(ctx, argv[10]);
     if (argc > 11 && !JS_IsUndefined(argv[11]) && !JS_IsNull(argv[11])) userAgent = JS_ToCString(ctx, argv[11]);
     if (argc > 12 && !JS_IsUndefined(argv[12]) && !JS_IsNull(argv[12])) referer = JS_ToCString(ctx, argv[12]);
+#ifdef PENBILI_DRM_BACKEND
+    if (argc > 14 && !JS_IsUndefined(argv[14]) && !JS_IsNull(argv[14])) {
+        const char *c = JS_ToCString(ctx, argv[14]); /* "avc" / "hevc"：走硬解；其他 = 软解 */
+        if (c && !strcmp(c, "avc")) hw_codec = HW_CODEC_AVC;
+        else if (c && !strcmp(c, "hevc")) hw_codec = HW_CODEC_HEVC;
+        if (c) JS_FreeCString(ctx, c);
+        if (hw_codec && !hw_available()) hw_codec = -1;
+    }
+    if (hw_codec < 0) {
+        JS_FreeCString(ctx, input);
+        if (audioDevice) JS_FreeCString(ctx, audioDevice);
+        if (userAgent) JS_FreeCString(ctx, userAgent);
+        if (referer) JS_FreeCString(ctx, referer);
+        res = JS_NewObject(ctx);
+        mk_bool(ctx, "ok", 0, res);
+        mk_str(ctx, "code", "PLAYER_HW_UNAVAILABLE", res);
+        mk_str(ctx, "error", "硬件解码不可用", res);
+        return res;
+    }
+#endif
 
     if (!input[0] || strlen(input) >= sizeof(s->input) || strstr(input, "..")) {
         JS_FreeCString(ctx, input);
@@ -2191,6 +2465,8 @@ static JSValue js_open(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
         const char *ai = JS_ToCString(ctx, argv[13]);
         if (ai && ai[0]) {
             if (strlen(ai) >= sizeof(s->audio_input) || strstr(ai, "..")) {
+                session_reset(s);
+                pthread_mutex_unlock(&s->mu); /* 旧实现带锁返回：下一次调用会让界面线程永久卡死 */
                 JS_FreeCString(ctx, ai);
                 JS_FreeCString(ctx, input);
                 if (audioDevice) JS_FreeCString(ctx, audioDevice);
@@ -2226,6 +2502,9 @@ static JSValue js_open(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
     s->rect_h = h;
     s->fps = fps;
     s->transpose = (transpose == 2) ? 2 : 1;
+#ifdef PENBILI_DRM_BACKEND
+    s->hw_codec = hw_codec;
+#endif
     s->duration_ms = durationMs > 0 ? durationMs : 0;
     s->frame_valid = 0;
     s->state = ST_PLAYING;
@@ -2352,6 +2631,11 @@ static JSValue js_status(JSContext *ctx, JSValueConst this_val, int argc, JSValu
         mk_int(ctx, "audioBufMs", 0, res);
     }
     mk_int(ctx, "videoSkips", s->video_skips, res);
+    mk_int(ctx, "framesShown", s->shown, res);
+#ifdef PENBILI_DRM_BACKEND
+    mk_bool(ctx, "hw", s->hw_codec != 0, res);
+    mk_bool(ctx, "hwFailed", s->hw_codec && s->hw.failed, res);
+#endif
     mk_int(ctx, "videoRestarts", s->video_retries, res); /* v1.9.3：>0 即发生过视频断流重启 */
     /* v2.1.0 音画同步分层：resyncing=视频流正在强制重同步（首帧未产出）→ JS 显示"加载中…"；
      * resyncCount=漂移触发的强制重同步次数；avDriftNowMs=最近一次漂移（apos−due，诊断）。 */
@@ -2555,6 +2839,9 @@ static JSValue js_release(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     if (s->zoom_frame) { free(s->zoom_frame); s->zoom_frame = NULL; }
     if (s->dm_frame) { free(s->dm_frame); s->dm_frame = NULL; }
     if (s->dm_rot_frame) { free(s->dm_rot_frame); s->dm_rot_frame = NULL; }
+#ifdef PENBILI_DRM_BACKEND
+    hw_free(&s->hw);
+#endif
     mk_bool(ctx, "ok", 1, res);
     mk_str(ctx, "state", state_name(s->state), res);
     pthread_mutex_unlock(&s->mu);
@@ -2591,6 +2878,11 @@ static JSValue js_info(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
     mk_int(ctx, "fbVirtualWidth", vsize[0], res);
     mk_int(ctx, "fbVirtualHeight", vsize[1], res);
     mk_int(ctx, "fbMapped", g_fb.map ? 1 : 0, res);
+#ifdef PENBILI_DRM_BACKEND
+    mk_bool(ctx, "hwDecode", hw_available(), res);
+#else
+    mk_bool(ctx, "hwDecode", 0, res);
+#endif
     mk_str(ctx, "ffmpeg", FFMPEG_PATH, res);
     mk_str(ctx, "aplay", APLAY_PATH, res);
     return res;
@@ -2696,7 +2988,7 @@ static int run_capture(char *const argv[], char *out, int cap, int timeout_ms, i
     struct pollfd p;
     if (exit_rc) *exit_rc = -1;
     if (out && cap > 0) out[0] = '\0';
-    if (pipe(pfd) != 0) return -1;
+    if (pipe2(pfd, O_CLOEXEC) != 0) return -1;
     pid = fork();
     if (pid < 0) { close(pfd[0]); close(pfd[1]); return -1; }
     if (pid == 0) {
@@ -2704,8 +2996,7 @@ static int run_capture(char *const argv[], char *out, int cap, int timeout_ms, i
         if (devnull >= 0) { dup2(devnull, 0); close(devnull); }
         dup2(pfd[1], 1);
         dup2(pfd[1], 2);
-        close(pfd[0]);
-        close(pfd[1]);
+        close_inherited(2);
         execv(argv[0], argv);
         _exit(127);
     }
@@ -2920,6 +3211,7 @@ static JSValue js_startDownload(JSContext *ctx, JSValueConst t, int n, JSValueCo
     if (pid == 0) {
         int devnull = open("/dev/null", O_RDWR);
         if (devnull >= 0) { dup2(devnull, 0); dup2(devnull, 1); dup2(devnull, 2); close(devnull); }
+        close_inherited(2);
         /* 清掉 miniapp 注入的 LD_LIBRARY_PATH 等环境，按系统默认环境跑下载器 */
         clearenv();
         setenv("PATH", "/bin:/sbin:/usr/bin:/usr/sbin", 1);
@@ -3025,6 +3317,20 @@ static JSValue js_setDanmaku(JSContext *ctx, JSValueConst t, int n, JSValueConst
     return r;
 }
 
+/* addDanmakuSegment(ArrayBuffer) → { ok, added, count }：原样交入 seg.so 分段，原生解析并合并 */
+static JSValue js_addDanmakuSegment(JSContext *ctx, JSValueConst t, int n, JSValueConst *a) {
+    JSValue r = JS_NewObject(ctx);
+    size_t len = 0;
+    uint8_t *data = n >= 1 ? JS_GetArrayBuffer(ctx, &len, a[0]) : NULL;
+    int added = data ? dm_add_segment(data, len) : -1;
+    (void)t;
+    if (!data) JS_FreeValue(ctx, JS_GetException(ctx)); /* 参数不是 ArrayBuffer：以 ok=false 返回，不留挂起的异常 */
+    mk_bool(ctx, "ok", added >= 0, r);
+    mk_int(ctx, "added", added < 0 ? 0 : added, r);
+    mk_int(ctx, "count", (long)dm_count(), r);
+    return r;
+}
+
 static JSValue js_setDanmakuOn(JSContext *ctx, JSValueConst t, int n, JSValueConst *a) {
     JSValue r = JS_NewObject(ctx);
     int on = 1;
@@ -3090,6 +3396,8 @@ static int player_module_init(JSContext *ctx, JSModuleDef *m) {
     JS_SetModuleExport(ctx, m, "readText", JS_NewCFunction(ctx, js_readText, "readText", 1));
     JS_SetPropertyStr(ctx, def, "setDanmaku", JS_NewCFunction(ctx, js_setDanmaku, "setDanmaku", 1));
     JS_SetModuleExport(ctx, m, "setDanmaku", JS_NewCFunction(ctx, js_setDanmaku, "setDanmaku", 1));
+    JS_SetPropertyStr(ctx, def, "addDanmakuSegment", JS_NewCFunction(ctx, js_addDanmakuSegment, "addDanmakuSegment", 1));
+    JS_SetModuleExport(ctx, m, "addDanmakuSegment", JS_NewCFunction(ctx, js_addDanmakuSegment, "addDanmakuSegment", 1));
     JS_SetPropertyStr(ctx, def, "setDanmakuOn", JS_NewCFunction(ctx, js_setDanmakuOn, "setDanmakuOn", 1));
     JS_SetModuleExport(ctx, m, "setDanmakuOn", JS_NewCFunction(ctx, js_setDanmakuOn, "setDanmakuOn", 1));
     JS_SetPropertyStr(ctx, def, "clearDanmaku", JS_NewCFunction(ctx, js_clearDanmaku, "clearDanmaku", 0));
@@ -3130,6 +3438,7 @@ static JSModuleDef *player_module_load(JSContext *ctx, const char *moduleName) {
         JS_AddModuleExport(ctx, m, "cancelDownload");
         JS_AddModuleExport(ctx, m, "readText");
         JS_AddModuleExport(ctx, m, "setDanmaku");
+        JS_AddModuleExport(ctx, m, "addDanmakuSegment");
         JS_AddModuleExport(ctx, m, "setDanmakuOn");
         JS_AddModuleExport(ctx, m, "clearDanmaku");
         JS_AddModuleExport(ctx, m, "default");

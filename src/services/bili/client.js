@@ -327,7 +327,7 @@ export function createClient(opts) {
     const t0 = now();
     const gb = ro.getBinary || httpGetBinary;
     try {
-      const res = await gb(url, { headers: headers, timeout: ro.timeout || timeout });
+      const res = await gb(url, { headers: headers, timeout: ro.timeout || timeout, cancelled: ro.cancelled });
       return { ok: true, body: res.body, httpStatus: res.statusCode, ms: now() - t0 };
     } catch (e) {
       const stage = e.stage === 'http' ? 'http' : 'transport';

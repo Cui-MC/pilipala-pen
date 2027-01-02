@@ -16,6 +16,9 @@
  *   const id = startPost(url, headers, body, timeoutMs)   // 立即返回，后台线程发请求
  *   const raw = takeResult(id)                            // 轮询：null=未完成，字符串=JSON 结果
  *   cancelAll()                                           // 页面销毁时丢弃所有在途请求
+ *   const gid = startGet(url, headers, timeoutMs)         // 二进制 GET（弹幕分段等），同样不阻塞界面
+ *   const res = takeBinary(gid)                           // null=未完成；{ok,status,len,buf,error,insecure}
+ *   cancelJob(id)                                         // 放弃单个请求并释放其结果
  * 同步接口 postSync 保留给诊断使用。
  *
  * 纯 C 实现（不使用 C++ 标准库），避免与设备上的 libstdc++ ABI 耦合。
@@ -332,6 +335,7 @@ static JSValue js_post_sync(JSContext *ctx, JSValueConst this_val, int argc, JSV
 /* getBinary(url, headers, timeoutMs) -> {ok, status, len, insecure, error, buf:ArrayBuffer}
  * 二进制安全出口：弹幕 seg.so(1.2MB protobuf) 等——jsapi http 实测把 body 截成 2 字节，不可用。
  * 证书错误按 postSync 同策略回退一次（结果 insecure=true）。 */
+static JSValue binary_result(JSContext *ctx, const struct resp_buf *b, long status, const char *errMsg, int insecure);
 static JSValue js_get_binary(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     const char *url = NULL;
     const char *headers = NULL;
@@ -364,26 +368,23 @@ static JSValue js_get_binary(JSContext *ctx, JSValueConst this_val, int argc, JS
         insecure = 1;
     }
 
-    obj = JS_NewObject(ctx);
-    JS_SetPropertyStr(ctx, obj, "status", JS_NewInt32(ctx, (int)status));
-    JS_SetPropertyStr(ctx, obj, "len", JS_NewInt32(ctx, (int)b.len));
-    JS_SetPropertyStr(ctx, obj, "insecure", JS_NewBool(ctx, insecure));
-    if (errMsg) {
-        JS_SetPropertyStr(ctx, obj, "error", JS_NewString(ctx, errMsg));
-        JS_SetPropertyStr(ctx, obj, "ok", JS_NewBool(ctx, 0));
-    } else {
-        JS_SetPropertyStr(ctx, obj, "error", JS_NULL);
-        JS_SetPropertyStr(ctx, obj, "ok", JS_NewBool(ctx, status >= 200 && status < 300));
-    }
-    if (b.data && b.len > 0) {
-        JS_SetPropertyStr(ctx, obj, "buf", JS_NewArrayBufferCopy(ctx, (const uint8_t *)b.data, b.len));
-    } else {
-        JS_SetPropertyStr(ctx, obj, "buf", JS_UNDEFINED);
-    }
+    obj = binary_result(ctx, &b, status, errMsg, insecure);
     if (b.data) free(b.data);
     if (errMsg) free(errMsg);
     JS_FreeCString(ctx, url);
     if (headers) JS_FreeCString(ctx, headers);
+    return obj;
+}
+
+static JSValue binary_result(JSContext *ctx, const struct resp_buf *b, long status, const char *errMsg, int insecure) {
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "status", JS_NewInt32(ctx, (int)status));
+    JS_SetPropertyStr(ctx, obj, "len", JS_NewInt32(ctx, (int)b->len));
+    JS_SetPropertyStr(ctx, obj, "insecure", JS_NewBool(ctx, insecure));
+    JS_SetPropertyStr(ctx, obj, "error", errMsg ? JS_NewString(ctx, errMsg) : JS_NULL);
+    JS_SetPropertyStr(ctx, obj, "ok", JS_NewBool(ctx, !errMsg && status >= 200 && status < 300));
+    JS_SetPropertyStr(ctx, obj, "buf", b->data && b->len > 0
+        ? JS_NewArrayBufferCopy(ctx, (const uint8_t *)b->data, b->len) : JS_UNDEFINED);
     return obj;
 }
 
@@ -398,12 +399,27 @@ struct job {
     long timeoutMs;
     int mode;
     char *result;   /* 完成后的 JSON 字符串 */
+    int get;        /* 1 = 二进制 GET：结果放在 raw / status / err，由 takeBinary 取走 */
+    struct resp_buf raw;
+    long status;
+    char *err;
+    int insecure;
     struct job *next;
 };
 
 static struct job *g_jobs = NULL;
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static int g_next_id = 1;
+
+static void job_free(struct job *j) {
+    free(j->url);
+    free(j->headers);
+    free(j->body);
+    free(j->result);
+    free(j->raw.data);
+    free(j->err);
+    free(j);
+}
 
 static void buf_put(struct resp_buf *b, const char *s, size_t n) {
     if (b->len + n + 1 > b->cap) {
@@ -482,6 +498,22 @@ static void *job_thread(void *arg) {
     char *res = NULL;
 
     memset(&b, 0, sizeof(b));
+    if (j->get) {
+        do_get(j->url, j->headers, j->timeoutMs, 0, &b, &status, &code, &err);
+        if (err && is_cert_error(code)) {
+            free(b.data);
+            free(err);
+            err = NULL;
+            memset(&b, 0, sizeof(b));
+            do_get(j->url, j->headers, j->timeoutMs, 1, &b, &status, &code, &err);
+            insecure = 1;
+        }
+        j->raw = b;
+        j->status = status;
+        j->err = err;
+        j->insecure = insecure;
+        goto done;
+    }
     do_post(j->url, j->headers, j->body, j->bodyLen, j->timeoutMs, insecure, &b, &status, &code, &err);
     if (err && j->mode == 0 && is_cert_error(code)) {
         /* 设备无 CA 库：按运行时同样方式重试一次（结果标记 insecure） */
@@ -498,6 +530,7 @@ static void *job_thread(void *arg) {
     if (b.data) free(b.data);
     if (err) free(err);
 
+done:
     pthread_mutex_lock(&g_mu);
     j->result = res;
     j->state = 1;
@@ -506,14 +539,32 @@ static void *job_thread(void *arg) {
         struct job **pp = &g_jobs;
         while (*pp && *pp != j) pp = &(*pp)->next;
         if (*pp == j) *pp = j->next;
-        free(j->url);
-        free(j->headers);
-        free(j->body);
-        free(j->result);
-        free(j);
+        job_free(j);
     }
     pthread_mutex_unlock(&g_mu);
     return NULL;
+}
+
+/* 入队并启动后台线程；失败时已释放 j */
+static int job_start(struct job *j) {
+    pthread_t th;
+    pthread_mutex_lock(&g_mu);
+    j->id = g_next_id++;
+    j->next = g_jobs;
+    g_jobs = j;
+    pthread_mutex_unlock(&g_mu);
+    if (pthread_create(&th, NULL, job_thread, j) != 0) {
+        struct job **pp;
+        pthread_mutex_lock(&g_mu);
+        pp = &g_jobs;
+        while (*pp && *pp != j) pp = &(*pp)->next;
+        if (*pp == j) *pp = j->next;
+        pthread_mutex_unlock(&g_mu);
+        job_free(j);
+        return 0;
+    }
+    pthread_detach(th);
+    return j->id;
 }
 
 /* startPost(url, headers, body, timeoutMs) -> 任务 id（0 表示失败） */
@@ -524,7 +575,7 @@ static JSValue js_start_post(JSContext *ctx, JSValueConst this_val, int argc, JS
     size_t bodyLen = 0;
     int timeoutMs = 60000;
     struct job *j = NULL;
-    pthread_t th;
+    int id;
 
     (void)this_val;
     if (argc < 3) return JS_ThrowTypeError(ctx, "startPost(url, headers, body, timeoutMs)");
@@ -562,65 +613,95 @@ static JSValue js_start_post(JSContext *ctx, JSValueConst this_val, int argc, JS
     if (headers) JS_FreeCString(ctx, headers);
     JS_FreeCString(ctx, body);
     if (!j->url || !j->headers || !j->body) {
-        free(j->url);
-        free(j->headers);
-        free(j->body);
-        free(j);
+        job_free(j);
         return JS_ThrowInternalError(ctx, "httpjson: out of memory");
     }
+    /* 线程一启动 j 就可能被回收，之后只能用返回的 id */
+    if (!(id = job_start(j))) return JS_ThrowInternalError(ctx, "httpjson: pthread_create failed");
+    return JS_NewInt32(ctx, id);
+}
 
-    pthread_mutex_lock(&g_mu);
-    j->id = g_next_id++;
-    j->next = g_jobs;
-    g_jobs = j;
-    pthread_mutex_unlock(&g_mu);
-
-    if (pthread_create(&th, NULL, job_thread, j) != 0) {
-        struct job **pp;
-        pthread_mutex_lock(&g_mu);
-        pp = &g_jobs;
-        while (*pp && *pp != j) pp = &(*pp)->next;
-        if (*pp == j) *pp = j->next;
-        pthread_mutex_unlock(&g_mu);
-        free(j->url);
-        free(j->headers);
-        free(j->body);
-        free(j);
-        return JS_ThrowInternalError(ctx, "httpjson: pthread_create failed");
+/* startGet(url, headers, timeoutMs) -> 任务 id；结果用 takeBinary 取 */
+static JSValue js_start_get(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    const char *url, *headers = NULL;
+    int timeoutMs = 30000, id;
+    struct job *j;
+    (void)this_val;
+    if (argc < 1) return JS_ThrowTypeError(ctx, "startGet(url, headers, timeoutMs)");
+    if (!(url = JS_ToCString(ctx, argv[0]))) return JS_EXCEPTION;
+    if (argc > 1 && !JS_IsUndefined(argv[1]) && !JS_IsNull(argv[1])) headers = JS_ToCString(ctx, argv[1]);
+    if (argc > 2) JS_ToInt32(ctx, &timeoutMs, argv[2]);
+    if ((j = (struct job *)calloc(1, sizeof(struct job)))) {
+        j->get = 1;
+        j->url = dup_str(url);
+        j->headers = dup_str(headers ? headers : "");
+        j->timeoutMs = timeoutMs > 0 ? timeoutMs : 30000;
     }
-    pthread_detach(th);
-    return JS_NewInt32(ctx, j->id);
+    JS_FreeCString(ctx, url);
+    if (headers) JS_FreeCString(ctx, headers);
+    if (!j || !j->url || !j->headers) {
+        if (j) job_free(j);
+        return JS_ThrowInternalError(ctx, "httpjson: out of memory");
+    }
+    if (!(id = job_start(j))) return JS_ThrowInternalError(ctx, "httpjson: pthread_create failed");
+    return JS_NewInt32(ctx, id);
+}
+
+/* 取下已完成的任务；未完成或类型不符返回 NULL */
+static struct job *job_take(int id, int get) {
+    struct job **pp, *j;
+    pthread_mutex_lock(&g_mu);
+    pp = &g_jobs;
+    while (*pp && (*pp)->id != id) pp = &(*pp)->next;
+    j = *pp;
+    if (j && j->state == 1 && j->get == get) *pp = j->next;
+    else j = NULL;
+    pthread_mutex_unlock(&g_mu);
+    return j;
+}
+
+static JSValue js_take_binary(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    int id = 0;
+    struct job *j;
+    JSValue res;
+    (void)this_val;
+    if (argc < 1 || JS_ToInt32(ctx, &id, argv[0]) || !(j = job_take(id, 1))) return JS_NULL;
+    res = binary_result(ctx, &j->raw, j->status, j->err, j->insecure);
+    job_free(j);
+    return res;
+}
+
+/* cancelJob(id)：已完成的立即释放，进行中的完成后自行回收 */
+static JSValue js_cancel_job(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    int id = 0;
+    struct job **pp, *j;
+    (void)this_val;
+    if (argc < 1 || JS_ToInt32(ctx, &id, argv[0])) return JS_UNDEFINED;
+    pthread_mutex_lock(&g_mu);
+    pp = &g_jobs;
+    while (*pp && (*pp)->id != id) pp = &(*pp)->next;
+    if ((j = *pp)) {
+        if (j->state == 1) {
+            *pp = j->next;
+            job_free(j);
+        } else {
+            j->cancelled = 1;
+        }
+    }
+    pthread_mutex_unlock(&g_mu);
+    return JS_UNDEFINED;
 }
 
 /* takeResult(id) -> 结果 JSON 字符串；未完成返回 null */
 static JSValue js_take_result(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     int id = 0;
-    struct job *j = NULL;
-    struct job **pp = NULL;
+    struct job *j;
     JSValue res;
 
     (void)this_val;
-    if (argc < 1) return JS_NULL;
-    JS_ToInt32(ctx, &id, argv[0]);
-    if (id <= 0) return JS_NULL;
-
-    pthread_mutex_lock(&g_mu);
-    pp = &g_jobs;
-    while (*pp && (*pp)->id != id) pp = &(*pp)->next;
-    j = *pp;
-    if (!j || j->state != 1) {
-        pthread_mutex_unlock(&g_mu);
-        return JS_NULL;
-    }
-    *pp = j->next;
-    pthread_mutex_unlock(&g_mu);
-
+    if (argc < 1 || JS_ToInt32(ctx, &id, argv[0]) || !(j = job_take(id, 0))) return JS_NULL;
     res = JS_NewString(ctx, j->result ? j->result : "{}");
-    free(j->url);
-    free(j->headers);
-    free(j->body);
-    free(j->result);
-    free(j);
+    job_free(j);
     return res;
 }
 
@@ -636,11 +717,7 @@ static JSValue js_cancel_all(JSContext *ctx, JSValueConst this_val, int argc, JS
         struct job *j = *pp;
         if (j->state == 1) {
             *pp = j->next;
-            free(j->url);
-            free(j->headers);
-            free(j->body);
-            free(j->result);
-            free(j);
+            job_free(j);
         } else {
             j->cancelled = 1;
             pp = &j->next;
@@ -678,6 +755,12 @@ static int httpjson_module_init(JSContext *ctx, JSModuleDef *m) {
     JS_SetPropertyStr(ctx, def, "postSync", JS_NewCFunction(ctx, js_post_sync, "postSync", 5));
     JS_SetPropertyStr(ctx, def, "startPost", JS_NewCFunction(ctx, js_start_post, "startPost", 4));
     JS_SetPropertyStr(ctx, def, "takeResult", JS_NewCFunction(ctx, js_take_result, "takeResult", 1));
+    JS_SetPropertyStr(ctx, def, "startGet", JS_NewCFunction(ctx, js_start_get, "startGet", 3));
+    JS_SetPropertyStr(ctx, def, "takeBinary", JS_NewCFunction(ctx, js_take_binary, "takeBinary", 1));
+    JS_SetPropertyStr(ctx, def, "cancelJob", JS_NewCFunction(ctx, js_cancel_job, "cancelJob", 1));
+    JS_SetModuleExport(ctx, m, "startGet", JS_NewCFunction(ctx, js_start_get, "startGet", 3));
+    JS_SetModuleExport(ctx, m, "takeBinary", JS_NewCFunction(ctx, js_take_binary, "takeBinary", 1));
+    JS_SetModuleExport(ctx, m, "cancelJob", JS_NewCFunction(ctx, js_cancel_job, "cancelJob", 1));
     JS_SetPropertyStr(ctx, def, "cancelAll", JS_NewCFunction(ctx, js_cancel_all, "cancelAll", 0));
     JS_SetPropertyStr(ctx, def, "getBinary", JS_NewCFunction(ctx, js_get_binary, "getBinary", 3));
     JS_SetModuleExport(ctx, m, "randomHex", JS_NewCFunction(ctx, js_random_hex, "randomHex", 0));
@@ -699,6 +782,9 @@ static JSModuleDef *httpjson_module_load(JSContext *ctx, const char *moduleName)
         JS_AddModuleExport(ctx, m, "postSync");
         JS_AddModuleExport(ctx, m, "startPost");
         JS_AddModuleExport(ctx, m, "takeResult");
+        JS_AddModuleExport(ctx, m, "startGet");
+        JS_AddModuleExport(ctx, m, "takeBinary");
+        JS_AddModuleExport(ctx, m, "cancelJob");
         JS_AddModuleExport(ctx, m, "cancelAll");
         JS_AddModuleExport(ctx, m, "getBinary");
         return m;
