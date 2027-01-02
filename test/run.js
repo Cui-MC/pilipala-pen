@@ -1100,6 +1100,7 @@ async function main() {
     assert.strictEqual(normalizeCover('https://i1.hdslb.com/b.jpg'), 'http://i1.hdslb.com/b.jpg');
     assert.strictEqual(normalizeCover('http://i1.hdslb.com/c.jpg'), 'http://i1.hdslb.com/c.jpg');
     assert.strictEqual(normalizeCover('https://example.org/x.png'), 'https://example.org/x.png');
+    assert.strictEqual(normalizeCover('//i0.hdslb.com/bfs/archive/a.jpg@100w.webp'), 'http://i0.hdslb.com/bfs/archive/a.jpg@100w.webp');
     assert.strictEqual(normalizeCover(''), '');
   });
   test('feed: formatDuration / formatCount', () => {
@@ -1148,7 +1149,7 @@ async function main() {
     assert.strictEqual(s.up, 'UP主');
     assert.strictEqual(s.durationSec, 3579);
     assert.strictEqual(s.view, 12345);
-    assert.strictEqual(s.cover, 'http://i1.hdslb.com/bfs/archive/x.jpg');
+    assert.strictEqual(s.cover, 'http://i1.hdslb.com/bfs/archive/x.jpg@360w_204h_1c.jpg');
     assert.strictEqual(s.cid, 0, '搜索无 cid，靠播放链无条件 view 补齐');
     assert.strictEqual(s.source, 'search');
     // 直播卡（带 roomid）直接滤除

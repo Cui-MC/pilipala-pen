@@ -22,16 +22,25 @@ export const SEARCH_PAGE_SIZE = 20;
 
 const BV_RE = /^BV[0-9A-Za-z]{10}$/;
 
+// 视频封面、头像按显示尺寸（最大 180×101 的两倍）取图：原图常是 1080p 以上，
+// 实测体积降到约 1/10、解码像素降到 1/12 以下
+function sizedImage(u) {
+  if (u.indexOf('@') >= 0) return u;
+  if (/^http:\/\/[^/]+\.hdslb\.com\/bfs\/archive\//.test(u)) return u + '@360w_204h_1c.jpg';
+  if (/^http:\/\/[^/]+\.hdslb\.com\/bfs\/face\//.test(u)) return u + '@104w_104h_1c.jpg';
+  return u;
+}
+
 // //x → http://x；hdslb 域 https → http（CDN 实测 http 200）；其它原样
 export function normalizeCover(url) {
   if (typeof url !== 'string' || !url) return '';
   let u = url.trim();
-  if (u.indexOf('//') === 0) return 'http:' + u;
+  if (u.indexOf('//') === 0) return sizedImage('http:' + u);
   if (/^https:\/\//i.test(u)) {
     const host = u.replace(/^https:\/\//i, '').split('/')[0].toLowerCase();
-    if (/\.hdslb\.com(:\d+)?$/.test(host)) return 'http://' + u.slice(8);
+    if (/\.hdslb\.com(:\d+)?$/.test(host)) return sizedImage('http://' + u.slice(8));
   }
-  return u;
+  return sizedImage(u);
 }
 
 // 时长秒 → "mm:ss" / "h:mm:ss"；非正数 → ''
